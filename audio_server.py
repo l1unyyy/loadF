@@ -1,20 +1,23 @@
 import asyncio
 import logging
+import os
 import shutil
 from contextlib import asynccontextmanager
 from pathlib import Path
 from time import monotonic
 
 from aiohttp import web
-from aiogram.types import FSInputFile
+from aiogram.types import BufferedInputFile, FSInputFile
 
 import downloader
 import tracks_db as db
+from add_covers import DEFAULT_COVER, HAS, LOCAL, find_cover
 from config import AUDIO_BASE_URL, AUDIO_PORT, CHANNEL_ID
 
 log = logging.getLogger(__name__)
 FILE_TTL = 180
 MAX_PENDING = 4
+COVER_TIMEOUT = 8      # сколько максимум ждём поиск обложки, потом ставим локальную
 
 
 class AudioServer:
@@ -46,18 +49,40 @@ class AudioServer:
         title, performer, _, source = candidate
         started_at = monotonic()
         try:
+            cover, state = await self.get_cover(uid, title, performer)
+            cover_at = monotonic()
             message = await self.bot.send_audio(
                 CHANNEL_ID, FSInputFile(path), title=title[:64], performer=performer[:64] or None,
+                thumbnail=BufferedInputFile(cover, filename="cover.jpg") if cover else None,
             )
             uploaded_at = monotonic()
-            db.add(uid, message.audio.file_id, message.message_id, title, performer, source)
+            if db.add(uid, message.audio.file_id, message.message_id, title, performer, source):
+                # add_covers.py не будет трогать этот трек повторно (кроме --retry-missing для LOCAL)
+                db.con.execute("UPDATE tracks SET cover=? WHERE uid=?", (state, uid))
             db.commit()
-            log.info("Трек %s опубликован: Telegram %.2f с, запись в SQLite %.3f с",
-                     uid, uploaded_at - started_at, monotonic() - uploaded_at)
+            log.info("Трек %s опубликован: обложка %.2f с, Telegram %.2f с, запись в SQLite %.3f с",
+                     uid, cover_at - started_at, uploaded_at - cover_at, monotonic() - uploaded_at)
         except Exception:
             log.exception("Не удалось сохранить трек %s в канале", uid)
         finally:
             self.uploads.pop(uid, None)
+
+    async def get_cover(self, uid, title, performer):
+        """Обложка для нового трека: найденная в сети или локальная default_cover.jpg."""
+        try:
+            found = await asyncio.wait_for(find_cover(title, performer), COVER_TIMEOUT)
+        except Exception as error:
+            log.info("Трек %s: поиск обложки не удался (%s)", uid, error)
+            found = None
+        if found:
+            log.info("Трек %s: обложка найдена (%s)", uid, found[1])
+            return found[0], HAS
+        if os.path.isfile(DEFAULT_COVER):
+            log.warning("Трек %s: обложка нигде не найдена, использую локальную (%s)",
+                        uid, os.path.basename(DEFAULT_COVER))
+            with open(DEFAULT_COVER, "rb") as f:
+                return f.read(), LOCAL
+        return None, 0
 
     async def prepare_track(self, uid, candidate):
         try:
