@@ -17,12 +17,26 @@ if (tg) {
   }
 }
 
+async function loadProfileBadge() {
+  if (!tg?.initData) return;
+  try {
+    const response = await fetch('/api/profile', { method: 'POST', body: tg.initData });
+    if (response.ok) {
+      const profile = await response.json();
+      document.getElementById('owner-badge').hidden = profile.owner !== true;
+    }
+  } catch {
+    // При недоступном сервере профиль открывается с обычным оформлением.
+  }
+}
+
 // Переключение вкладок
 const tabs = document.querySelectorAll('.tab');
 const screens = document.querySelectorAll('.screen');
 
 tabs.forEach((tab) => {
   tab.addEventListener('click', () => {
+    if (tab.dataset.screen === 'profile') loadProfileBadge();
     tabs.forEach((t) => t.classList.toggle('active', t === tab));
     screens.forEach((s) => s.classList.toggle('active', s.id === tab.dataset.screen));
   });

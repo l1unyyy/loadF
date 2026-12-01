@@ -6,16 +6,17 @@ import tempfile
 import mimetypes
 from contextlib import asynccontextmanager
 from pathlib import Path
-from time import monotonic
+from time import monotonic, time
 
 from aiohttp import web
 from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
+from aiogram.utils.web_app import safe_parse_webapp_init_data
 from aiogram.types import BufferedInputFile, FSInputFile
 
 import downloader
 import tracks_db as db
 from add_covers import DEFAULT_COVER, HAS, LOCAL, find_cover
-from config import AUDIO_BASE_URL, AUDIO_PORT, CHANNEL_ID
+from config import ADMIN_ID, AUDIO_BASE_URL, AUDIO_PORT, CHANNEL_ID
 
 log = logging.getLogger(__name__)
 log = logging.getLogger(__name__)
@@ -121,6 +122,16 @@ class AudioServer:
                 raise web.HTTPBadGateway()
 
         return web.FileResponse(path, headers={"Content-Type": "audio/mpeg"})
+
+    async def profile(self, request):
+        # Роль определяется только по подписанным данным запуска Telegram.
+        try:
+            launch = safe_parse_webapp_init_data(self.bot.token, await request.text())
+            age = time() - launch.auth_date.timestamp()
+            owner = bool(launch.user and launch.user.id == ADMIN_ID and -60 <= age < 86400)
+        except (ValueError, KeyError):
+            owner = False
+        return web.json_response({"owner": owner}, headers={"Cache-Control": "no-store"})
 
     async def wave_next(self, request):
         try:
@@ -244,6 +255,7 @@ async def serve_audio(bot):
     service = AudioServer(bot)
     app = web.Application()
     app.router.add_get("/tracks/{uid}.mp3", service.audio)
+    app.router.add_post("/api/profile", service.profile)
     app.router.add_get("/api/wave/next", service.wave_next)
     app.router.add_get(r"/api/wave/audio/{track_id:[0-9]{1,18}}", service.wave_audio)
     app.router.add_get("/api/wave/queue", service.wave_queue)

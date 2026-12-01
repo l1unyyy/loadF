@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Моя волна</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=5c7a788732">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
@@ -43,7 +43,9 @@
 
         <section class="player" aria-label="Музыкальный плеер">
           <div class="player__row">
-            <div class="cover" id="cover" aria-hidden="true"></div>
+            <div class="cover" id="cover" aria-hidden="true">
+                <img id="track-cover" alt="" width="50" height="50" hidden>
+              </div>
             <div class="player__copy">
               <span id="status" role="status">Готов к запуску</span>
               <h2 id="track-title">Моя волна</h2>
@@ -83,9 +85,43 @@
         </section>
       </section>
 
-      <section class="screen" id="profile">
-        <div class="avatar" id="avatar">Г</div>
-        <p class="name" id="name">Гость</p>
+      <section class="screen profile" id="profile" aria-labelledby="profile-title">
+        <h1 id="profile-title">Профиль</h1>
+        <div class="profile__identity">
+          <div class="avatar" id="avatar">Г</div>
+          <div class="profile__byline">
+            <p class="name" id="name">Гость</p>
+            <span class="owner-badge" id="owner-badge" hidden>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M2 7.5 7.5 11 12 4l4.5 7L22 7.5l-2.2 10H4.2L2 7.5Zm3 12h14V21H5z"/>
+              </svg>
+              Владелец
+            </span>
+          </div>
+        </div>
+
+        <ul class="profile__menu" aria-label="Разделы профиля">
+          <li>
+            <svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 10h18m-14 5h4"/>
+            </svg>
+            Управлять подпиской
+          </li>
+          <li>
+            <svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 13v-2a8 8 0 0 1 16 0v5a4 4 0 0 1-4 4h-3"/>
+              <rect x="3" y="10" width="4" height="7" rx="2"/>
+              <rect x="17" y="10" width="4" height="7" rx="2"/>
+            </svg>
+            Написать в поддержку
+          </li>
+          <li>
+            <svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13M10 10v7m4-7v7"/>
+            </svg>
+            Удалить данные о волне
+          </li>
+        </ul>
       </section>
 
     </main>
@@ -148,6 +184,6 @@
       <p>Спасибо, что вы здесь 💜</p>
     </article>
   </dialog>
-<script src="script.js"></script>
+<script src="script.js?v=59953d62ea"></script>
 </body>
 </html>
