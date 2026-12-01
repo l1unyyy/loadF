@@ -28,11 +28,10 @@ tabs.forEach((tab) => {
   });
 });
 
-// Для подключения каталога замените демотреки и их оформление здесь.
-const tracks = [
-  { title: 'Тихая орбита', src: 'audio/orbit.mp3', ink: '#593952', glow: '#f5bbac' },
-  { title: 'Преломление', src: 'audio/refraction.mp3', ink: '#403766', glow: '#c4b8ff' },
-  { title: 'Импульс', src: 'audio/pulse.mp3', ink: '#234b45', glow: '#b7dec7' }
+const palettes = [
+  ['#593952', '#f5bbac'],
+  ['#403766', '#c4b8ff'],
+  ['#234b45', '#b7dec7']
 ];
 const audio = document.getElementById('audio');
 const play = document.getElementById('play');
@@ -44,8 +43,79 @@ const seek = document.getElementById('seek');
 const elapsed = document.getElementById('elapsed');
 const durationLabel = document.getElementById('duration');
 const app = document.querySelector('.app');
-let currentTrack = 0;
-let remaining = [];
+const skip = document.getElementById('next');
+let currentTrack = null;
+let loading = false;
+
+// Очередь хранит до пяти файлов. Два фоновых скачивания оставляют
+// серверу свободные слоты для текущего аудио и обложки.
+const upcoming = [];
+let generation = 0;
+let listing = null;
+let activeDownloads = 0;
+let playingUrl = null;
+const coverImage = document.getElementById('track-cover');
+coverImage.onload = () => { coverImage.hidden = false; };
+coverImage.onerror = () => { coverImage.hidden = true; };
+
+async function downloadAhead(entry) {
+  const timer = setTimeout(() => entry.controller.abort(), 60000);
+  try {
+    const response = await fetch(entry.track.src, { signal: entry.controller.signal });
+    if (response.ok) entry.blob = await response.blob();
+  } catch {
+    // При сбое отдельного файла плеер сможет повторить обычный запрос.
+  } finally {
+    clearTimeout(timer);
+    activeDownloads--;
+    startDownloads();
+  }
+}
+
+function startDownloads() {
+  if (audio.paused || audio.loop) return;
+  for (const entry of upcoming) {
+    if (activeDownloads >= 2) break;
+    if (!entry.download) {
+      activeDownloads++;
+      entry.controller = new AbortController();
+      entry.download = downloadAhead(entry);
+    }
+  }
+}
+
+function clearQueue() {
+  generation++;
+  listing?.controller.abort();
+  listing = null;
+  upcoming.splice(0).forEach(entry => entry.controller?.abort());
+}
+
+async function fillQueue() {
+  if (audio.paused || audio.loop || !currentTrack || listing || upcoming.length >= 5) return;
+  const version = generation;
+  const controller = new AbortController();
+  const ids = [currentTrack.id, ...upcoming.map(entry => entry.track.id)];
+  const query = new URLSearchParams({
+    exclude: ids.join(','),
+    shuffle: shuffle.getAttribute('aria-pressed') === 'true' ? '1' : '0'
+  });
+  const timer = setTimeout(() => controller.abort(), 10000);
+  const job = fetch('/api/wave/queue?' + query, { signal: controller.signal })
+    .then(async response => {
+      if (!response.ok) return;
+      const tracks = await response.json();
+      if (version !== generation) return;
+      for (const track of tracks) upcoming.push({ track });
+      startDownloads();
+    })
+    .catch(() => {})
+    .finally(() => {
+      clearTimeout(timer);
+      if (version === generation) listing = null;
+    });
+  listing = { controller, job };
+}
 
 function showPlayback(playing, message) {
   play.classList.toggle('is-playing', playing);
@@ -58,35 +128,68 @@ async function startPlayback() {
   try {
     await audio.play();
   } catch (error) {
-    if (error.name !== 'AbortError') showPlayback(false, 'Не удалось воспроизвести');
+    if (error.name === 'NotAllowedError') showPlayback(false, 'Нажми «Играть»');
+    else if (error.name !== 'AbortError') showPlayback(false, 'Трек недоступен. Нажми «Дальше».');
   }
 }
 
-function nextTrack(startPlaying) {
-  if (shuffle.getAttribute('aria-pressed') === 'true') {
-    if (!remaining.length) {
-      remaining = tracks.map((track, index) => index).filter(index => index !== currentTrack);
+async function nextTrack(startPlaying) {
+  if (loading) return;
+  loading = true;
+  play.disabled = true;
+  skip.disabled = true;
+  audio.pause();
+  showPlayback(false, 'Выбираю трек…');
+
+  const query = new URLSearchParams({
+    after: currentTrack?.id || 0,
+    shuffle: shuffle.getAttribute('aria-pressed') === 'true' ? '1' : '0'
+  });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  try {
+    if (!upcoming.length && listing) await listing.job;
+    const entry = upcoming.shift();
+    let track = entry?.track;
+    if (!track) {
+      const response = await fetch('/api/wave/next?' + query, {
+        signal: controller.signal, cache: 'no-store'
+      });
+      if (!response.ok) throw new Error(response.status === 404
+        ? 'Нет доступных треков или каталог недоступен.' : 'Каталог недоступен. Попробуй ещё раз.');
+      track = await response.json();
     }
-    const position = Math.floor(Math.random() * remaining.length);
-    currentTrack = remaining.splice(position, 1)[0];
-  } else {
-    currentTrack = (currentTrack + 1) % tracks.length;
+    // Готовый файл можно запустить прямо в обработчике нажатия.
+    // Если файл ещё грузится, обычное воспроизведение использует общий кеш сервера.
+    const blob = entry?.blob;
+    if (!blob) entry?.controller?.abort();
+    const previousUrl = playingUrl;
+    playingUrl = blob ? URL.createObjectURL(blob) : null;
+    audio.src = playingUrl || track.src;
+    if (previousUrl) URL.revokeObjectURL(previousUrl);
+    currentTrack = track;
+    coverImage.hidden = true;
+    if (track.cover) coverImage.src = track.cover;
+    else coverImage.removeAttribute('src');
+    document.getElementById('track-title').textContent = track.title;
+    document.getElementById('performer').textContent = track.performer;
+    document.getElementById('lyrics-track').textContent = track.title;
+    document.getElementById('lyrics-body').textContent = 'Для этого трека текст пока не добавлен.';
+    const [ink, glow] = palettes[track.id % palettes.length];
+    wave.style.setProperty('--ink', ink);
+    wave.style.setProperty('--glow', glow);
+    updateTimeline(0, 0);
+    showPlayback(false, startPlaying ? 'Запускаю…' : 'Готов к запуску');
+    if (startPlaying) startPlayback();
+  } catch (error) {
+    const message = error.name === 'Error' ? error.message : 'Не удалось получить трек. Попробуй ещё раз.';
+    showPlayback(false, message);
+  } finally {
+    clearTimeout(timeout);
+    loading = false;
+    play.disabled = false;
+    skip.disabled = false;
   }
-
-  audio.src = tracks[currentTrack].src;
-  renderTrack();
-  updateTimeline(0, 0);
-  showPlayback(false, 'Готов к запуску');
-  if (startPlaying) startPlayback();
-}
-
-function renderTrack() {
-  const track = tracks[currentTrack];
-  document.getElementById('track-title').textContent = track.title;
-  document.getElementById('lyrics-track').textContent = track.title;
-  document.getElementById('lyrics-body').textContent = track.lyrics || 'Инструментальный трек · без слов';
-  wave.style.setProperty('--ink', track.ink);
-  wave.style.setProperty('--glow', track.glow);
 }
 
 function clock(seconds) {
@@ -115,28 +218,38 @@ seek.addEventListener('input', () => {
     updateTimeline(audio.currentTime, audio.duration);
   }
 });
-renderTrack();
+nextTrack(false);
 updateTimeline(audio.currentTime, audio.duration);
 
 play.addEventListener('click', () => {
-  if (audio.paused) startPlayback();
+  if (!currentTrack) nextTrack(true);
+  else if (audio.paused) startPlayback();
   else audio.pause();
 });
-audio.addEventListener('playing', () => showPlayback(true, 'Играет'));
-audio.addEventListener('pause', () => {
-  if (audio.paused && audio.currentTime > 0) showPlayback(false, 'Пауза');
+audio.addEventListener('playing', () => {
+  showPlayback(true, 'Играет');
+  startDownloads();
+  fillQueue();
 });
-audio.addEventListener('error', () => showPlayback(false, 'Аудио недоступно'));
+audio.addEventListener('pause', () => {
+  if (!loading && audio.paused && audio.currentTime > 0) showPlayback(false, 'Пауза');
+});
+audio.addEventListener('error', () => showPlayback(false, 'Трек недоступен. Нажми «Дальше».'));
 audio.addEventListener('ended', () => nextTrack(true));
 
-document.getElementById('next').addEventListener('click', () => nextTrack(!audio.paused));
+skip.addEventListener('click', () => nextTrack(true));
 shuffle.addEventListener('click', () => {
-  remaining = [];
+  clearQueue();
   shuffle.setAttribute('aria-pressed', String(shuffle.getAttribute('aria-pressed') !== 'true'));
+  fillQueue();
 });
 repeat.addEventListener('click', () => {
   audio.loop = !audio.loop;
   repeat.setAttribute('aria-pressed', String(audio.loop));
+  if (!audio.loop) {
+    startDownloads();
+    fillQueue();
+  }
 });
 
 // Настройки и информация открываются поверх текущей вкладки.

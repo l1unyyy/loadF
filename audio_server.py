@@ -2,11 +2,14 @@ import asyncio
 import logging
 import os
 import shutil
+import tempfile
+import mimetypes
 from contextlib import asynccontextmanager
 from pathlib import Path
 from time import monotonic
 
 from aiohttp import web
+from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
 from aiogram.types import BufferedInputFile, FSInputFile
 
 import downloader
@@ -57,6 +60,7 @@ class AudioServer:
                 thumbnail=BufferedInputFile(cover, filename="cover.jpg") if cover else None,
             )
             uploaded_at = monotonic()
+            db.remember_thumbnail(message.audio.file_id, message.audio)
             if db.add(uid, message.audio.file_id, message.message_id, title, performer, source):
                 # add_covers.py не будет трогать этот трек повторно (кроме --retry-missing для LOCAL)
                 db.con.execute("UPDATE tracks SET cover=? WHERE uid=?", (state, uid))
@@ -118,6 +122,103 @@ class AudioServer:
 
         return web.FileResponse(path, headers={"Content-Type": "audio/mpeg"})
 
+    async def wave_next(self, request):
+        try:
+            previous = int(request.query.get("after", 0))
+            if not 0 <= previous <= 2**63 - 1:
+                raise ValueError
+        except ValueError:
+            raise web.HTTPBadRequest(text="Некорректный номер трека")
+
+        row = db.next_wave_track(previous, request.query.get("shuffle") == "1")
+        if row is None:
+            raise web.HTTPNotFound(text="В каталоге пока нет доступных треков")
+        return web.json_response(self.track_info(row), headers={"Cache-Control": "no-store"})
+
+    @staticmethod
+    def track_info(row):
+        track_id, title, performer = row
+        return {
+            "id": track_id,
+            "title": title or "Без названия",
+            "performer": performer or "",
+            "src": f"/api/wave/audio/{track_id}",
+            "cover": f"/api/wave/cover/{track_id}",
+        }
+
+    async def wave_queue(self, request):
+        try:
+            excluded = [int(value) for value in request.query["exclude"].split(",")]
+            if not 1 <= len(excluded) <= 6 or not all(0 < n < 2**63 for n in excluded):
+                raise ValueError
+        except (KeyError, ValueError):
+            raise web.HTTPBadRequest(text="Некорректная очередь")
+        limit = 6 - len(excluded)
+        rows = db.wave_queue(excluded[-1], excluded, request.query.get("shuffle") == "1", limit)
+        return web.json_response([self.track_info(row) for row in rows],
+                                 headers={"Cache-Control": "no-store"})
+
+    async def wave_cover(self, request):
+        track_id = int(request.match_info["track_id"])
+        row = db.con.execute("""
+            SELECT c.thumbnail_id FROM audio_thumbnails c
+            JOIN tracks t ON t.file_id = c.audio_file_id WHERE t.id = ?
+        """, (track_id,)).fetchone()
+        if not row or not row[0]:
+            raise web.HTTPNotFound(headers={"Cache-Control": "no-store"})
+        response = await self.catalog_file(("cover", track_id, row[0]), row[0])
+        response.content_type = "image/jpeg"
+        response.headers["Cache-Control"] = "private, max-age=3600"
+        return response
+
+    async def download_catalog_file(self, key, file_id):
+        directory = tempfile.mkdtemp(prefix="loadf_wave_")
+        try:
+            info = await self.bot.get_file(file_id)
+            if not info.file_path:
+                raise web.HTTPNotFound(text="У трека нет доступного файла")
+            path = Path(directory) / ("audio" + Path(info.file_path).suffix)
+            await self.bot.download_file(info.file_path, destination=path)
+            self.files[key] = (path, directory, monotonic() + FILE_TTL)
+            return path
+        except TelegramRetryAfter as error:
+            raise web.HTTPServiceUnavailable(headers={"Retry-After": str(error.retry_after)})
+        except TelegramBadRequest:
+            raise web.HTTPNotFound(text="Этот файл недоступен для загрузки через Telegram")
+        except Exception as error:
+            if isinstance(error, web.HTTPException):
+                raise
+            log.warning("Не удалось получить аудио из каталога (%s)", type(error).__name__)
+            raise web.HTTPBadGateway(text="Не удалось загрузить файл из Telegram")
+        finally:
+            self.pending.pop(key, None)
+            if key not in self.files:
+                shutil.rmtree(directory, ignore_errors=True)
+
+    async def wave_audio(self, request):
+        track_id = int(request.match_info["track_id"])
+        row = db.get(track_id)
+        if not row:
+            raise web.HTTPNotFound()
+        file_id, _ = row
+        return await self.catalog_file(("catalog", track_id, file_id), file_id)
+
+    async def catalog_file(self, key, file_id):
+        cached = self.files.get(key)
+        if cached:
+            path, directory, _ = cached
+            self.files[key] = (path, directory, monotonic() + FILE_TTL)
+        else:
+            task = self.pending.get(key)
+            if task is None:
+                if len(self.pending) + len(self.uploads) >= MAX_PENDING:
+                    raise web.HTTPServiceUnavailable(headers={"Retry-After": "5"})
+                task = asyncio.create_task(self.download_catalog_file(key, file_id))
+                self.pending[key] = task
+            path = await asyncio.shield(task)
+        mime_type = mimetypes.guess_type(str(path))[0] or "application/octet-stream"
+        return web.FileResponse(path, headers={"Content-Type": mime_type})
+
     async def cleanup(self):
         while True:
             await asyncio.sleep(30)
@@ -143,6 +244,10 @@ async def serve_audio(bot):
     service = AudioServer(bot)
     app = web.Application()
     app.router.add_get("/tracks/{uid}.mp3", service.audio)
+    app.router.add_get("/api/wave/next", service.wave_next)
+    app.router.add_get(r"/api/wave/audio/{track_id:[0-9]{1,18}}", service.wave_audio)
+    app.router.add_get("/api/wave/queue", service.wave_queue)
+    app.router.add_get(r"/api/wave/cover/{track_id:[0-9]{1,18}}", service.wave_cover)
     runner = web.AppRunner(app)
     await runner.setup()
     cleanup = asyncio.create_task(service.cleanup())

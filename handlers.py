@@ -199,8 +199,9 @@ async def inline_search(q: InlineQuery):
 @router.channel_post(F.audio, F.chat.id == CHANNEL_ID)
 async def new_channel_track(m: Message):
     a = m.audio
-    if db.add(a.file_unique_id, a.file_id, m.message_id, a.title, a.performer):
-        db.commit()
+    with db.con:
+        db.remember_thumbnail(a.file_id, a)
+        db.add(a.file_unique_id, a.file_id, m.message_id, a.title, a.performer)
     
 @router.message(F.text & ~F.text.startswith('/'))
 async def handle_message_search(m: Message):

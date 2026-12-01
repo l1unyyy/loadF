@@ -30,6 +30,10 @@ CREATE TABLE IF NOT EXISTS unavailable_audio(
     track_id INTEGER PRIMARY KEY,
     file_id TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS audio_thumbnails(
+    audio_file_id TEXT PRIMARY KEY,
+    thumbnail_id TEXT
+);
 CREATE TABLE IF NOT EXISTS inline_candidates(
     uid TEXT PRIMARY KEY,
     title TEXT NOT NULL,
@@ -61,6 +65,12 @@ def prepare(title, performer):
         performer, title = [x.strip() for x in title.split(" - ", 1)]
     norm = re.sub(r"[\W_]+", "", f"{performer}{title}".lower())
     return title, performer, norm
+
+
+def remember_thumbnail(file_id, audio):
+    """NULL means the Telegram message was inspected and had no thumbnail."""
+    thumbnail_id = audio.thumbnail.file_id if audio.thumbnail else None
+    con.execute("INSERT OR REPLACE INTO audio_thumbnails VALUES (?, ?)", (file_id, thumbnail_id))
 
 
 def add(uid, file_id, msg_id, title, performer, source="telegram_channel"):
@@ -176,3 +186,32 @@ def get(track_id):
 
 def commit():
     con.commit()
+
+
+def next_wave_track(previous=0, shuffle=False):
+    """Начать со случайного трека; затем идти по порядку либо перемешивать."""
+    select = f"SELECT t.id, t.title, t.performer FROM tracks t WHERE {AVAILABLE}"
+    if shuffle or not previous:
+        row = con.execute(
+            select + " AND t.id != ? ORDER BY random() LIMIT 1", (previous,)
+        ).fetchone()
+    else:
+        row = con.execute(
+            select + " AND t.id > ? ORDER BY t.id LIMIT 1", (previous,)
+        ).fetchone()
+    if row is None:
+        row = con.execute(select + " ORDER BY t.id LIMIT 1").fetchone()
+    return row
+
+def wave_queue(after, excluded, shuffled, limit):
+    params = list(excluded)
+    sql = f"SELECT t.id, t.title, t.performer FROM tracks t WHERE {AVAILABLE}"
+    if excluded:
+        placeholders = ",".join("?" for _ in excluded)
+        sql += f" AND t.id NOT IN ({placeholders})"
+    if shuffled:
+        sql += " ORDER BY random()"
+    else:
+        sql += " ORDER BY (t.id <= ?), t.id"
+        params.append(after)
+    return con.execute(sql + " LIMIT ?", (*params, limit)).fetchall()

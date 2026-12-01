@@ -83,6 +83,7 @@ async def seed(artists, limit, db, channel_id, bot=None):
                         continue
                     message = await publish(bot, channel_id, path, title, performer)
                     with db.con:
+                        db.remember_thumbnail(message.audio.file_id, message.audio)
                         stored = db.add(uid, message.audio.file_id, message.message_id,
                                         title, performer, track["source"])
                     if not stored:

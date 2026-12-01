@@ -201,6 +201,8 @@ body {
 }
 
 .player__copy { min-width: 0; }
+#performer { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+#performer:empty { display: none; }
 #status { color: var(--muted); font-size: 13px; }
 #track-title {
   margin-top: 2px;

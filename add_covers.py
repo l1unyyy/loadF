@@ -225,6 +225,9 @@ async def process(bot, track_id, file_id, msg_id, state, dry, strict):
     if a is None:
         mark(track_id, GONE)
         return "недоступно"
+    if not dry:
+        with db.con:
+            db.remember_thumbnail(file_id, a)
     if a.thumbnail and state != LOCAL:      # у LOCAL стоит наша заглушка, её можно заменить
         log.info("#%s %s — уже с обложкой", track_id, a.title)
         mark(track_id, HAS)
@@ -256,9 +259,42 @@ async def process(bot, track_id, file_id, msg_id, state, dry, strict):
         title=a.title, performer=a.performer, duration=a.duration,
     )
     msg = await retry(lambda: bot.edit_message_media(chat_id=CHANNEL, message_id=msg_id, media=media))
+    with db.con:
+        db.remember_thumbnail(msg.audio.file_id, msg.audio)
     mark(track_id, LOCAL if tier == "локальная" else HAS, msg.audio.file_id)                # после перезаливки file_id новый
     log.info("#%s %s — %s: обложка добавлена", track_id, a.performer, a.title)
     return f"добавлена ({tier})"
+
+
+async def sync_thumbnails(bot, limit, delay):
+    """Read existing channel art without downloading or editing the music."""
+    rows = db.con.execute("""
+        SELECT t.id, t.file_id, t.msg_id FROM tracks t
+        LEFT JOIN audio_thumbnails c ON c.audio_file_id = t.file_id
+        WHERE c.audio_file_id IS NULL AND t.msg_id IS NOT NULL
+        ORDER BY t.id LIMIT ?
+    """, (limit,)).fetchall()
+    total = len(rows)
+    found = 0
+    log.info("Синхронизация обложек: записей к проверке — %d", total)
+    for position, (track_id, file_id, msg_id) in enumerate(rows, 1):
+        try:
+            msg = await retry(lambda: bot.forward_message(
+                ADMIN_ID, CHANNEL, msg_id, disable_notification=True))
+            try:
+                if msg.audio:
+                    with db.con:
+                        db.remember_thumbnail(file_id, msg.audio)
+                    if msg.audio.thumbnail:
+                        found += 1
+            finally:
+                await retry(lambda: bot.delete_message(ADMIN_ID, msg.message_id))
+        except TelegramBadRequest as error:
+            log.warning("Обложка #%s: %s", track_id, error)
+        if position == 1 or position % 10 == 0 or position == total:
+            log.info("Проверено %d/%d · обложек найдено %d", position, total, found)
+        if position < total:
+            await asyncio.sleep(delay)
 
 
 async def main():
@@ -272,7 +308,13 @@ async def main():
     p.add_argument("--reset", action="store_true", help="начать сначала (забыть сохранённую позицию)")
     p.add_argument("--test", metavar='"Исполнитель - Название"',
                    help="только проверить поиск обложки, без Telegram и базы")
+    p.add_argument("--sync-thumbnails", action="store_true",
+                   help="сохранить ID уже существующих обложек для мини-апки")
     args = p.parse_args()
+    if args.sync_thumbnails:
+        async with Bot(TG_TOKEN) as bot:
+            await sync_thumbnails(bot, args.limit, args.delay)
+        return
 
     if args.test:
         performer, _, title = args.test.partition(" - ")

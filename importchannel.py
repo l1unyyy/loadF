@@ -57,6 +57,7 @@ async def main():
             if m:
                 a = m.audio
                 if a:
+                    db.remember_thumbnail(a.file_id, a)
                     if db.add(a.file_unique_id, a.file_id, mid, a.title, a.performer):
                         added += 1
                     else:
