@@ -206,3 +206,4 @@ async def new_channel_track(m: Message):
 async def handle_message_search(m: Message):
     me = await m.bot.me()
     await m.answer(f"Поиск работает только через инлайн : \n\n @{me.username} название трека")
+ 

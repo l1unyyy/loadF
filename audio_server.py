@@ -15,6 +15,7 @@ from add_covers import DEFAULT_COVER, HAS, LOCAL, find_cover
 from config import AUDIO_BASE_URL, AUDIO_PORT, CHANNEL_ID
 
 log = logging.getLogger(__name__)
+log = logging.getLogger(__name__)
 FILE_TTL = 180
 MAX_PENDING = 4
 COVER_TIMEOUT = 8      # сколько максимум ждём поиск обложки, потом ставим локальную
