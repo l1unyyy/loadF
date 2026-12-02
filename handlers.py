@@ -13,7 +13,9 @@ import downloader
 import tracks_db as db
 from config import ADMIN_ID, AUDIO_BASE_URL, CHANNEL_ID
 from media_access import INLINE_TTL, invalid_audio, sign_access
+from email.mime import text
 
+emoji_wave = "5818973781707722673"
 emoji_github = "5314703247737376876"
 emoji_dev = "5818813162815753343"
 emoji_user = "5985378660343877179"
@@ -22,6 +24,7 @@ emoji_message = "5253742260054409879"
 emoji_music = "5222472119295684375"
 emoji_pods = "6021638234545592807"
 emoji_info = "5352667722092139468"
+emoji_info = "5332679880599418983"
 emoji_python = "5404355553260480491"
 emoji_rocket = "5372917041193828849"
 emoji_hello = "5251678365059931202"
@@ -150,15 +153,27 @@ async def cmd_start(message: Message):
     )
     await asyncio.sleep(0.3)
     me = await message.bot.me() 
-    await message.answer_sticker(STICKER_ID)
     text = (
-f"<b>Привет! <tg-emoji emoji-id='{emoji_hello}' >✋</tg-emoji> Добро пожаловать в музыкального бота.</b>\n\n"
+f"<b><tg-emoji emoji-id='{emoji_hello}'>✋</tg-emoji> Привет! Это loadF</b>\n\n"
 
-f"Что я умею:\n"
-f"<b><tg-emoji emoji-id='{emoji_pods}' >🎧</tg-emoji> Напиши в любом чате @{me.username} и название трека</b>\n"
-f"<b><tg-emoji emoji-id='{emoji_info}' >ℹ️</tg-emoji> /help — список команд</b>\n"
+f"<blockquote><tg-emoji emoji-id='{emoji_music}'>🎧</tg-emoji> <b>Найти трек</b>\n"
+f"В любом чате набери <code>@{me.username}</code>, поставь пробел "
+"и напиши название песни или имя исполнителя.\n\n"
+f"<b>Пример:</b> <code>@{me.username} Daft Punk</code>\n"
+"Выбери трек из результатов, чтобы отправить его прямо в чат."
+"</blockquote>\n\n"
+f"<blockquote><tg-emoji emoji-id='{emoji_wave}'>🌊</tg-emoji> <b>Включить «Мою волну»</b>\n"
+"Открой мини-приложение и нажми <b>«Играть»</b>. "
+"</blockquote>\n\n"
 
-f"<b>Просто напиши название песни — и я начну!<tg-emoji emoji-id='{emoji_rocket}' >🚀</tg-emoji></b>")
+f"<blockquote><tg-emoji emoji-id='{emoji_info}'>💬</tg-emoji><b>Команды</b>\n"
+"/help — посмотреть, что умеет бот\n"
+"/owner — узнать, кто создал loadF"
+"</blockquote>\n\n"
+
+f"<b><tg-emoji emoji-id='{emoji_rocket}'>🚀</tg-emoji> Давай начнём!</b>"
+)
+
     await message.answer(text, parse_mode="HTML" , disable_web_page_preview = True )
 
 @router.message(Command("owner"))
@@ -185,10 +200,29 @@ async def cmd_help(message : Message):
     await asyncio.sleep(0.3)
     me = await message.bot.me()
     text = (
-f"Список команд:\n"
-f"<b><tg-emoji emoji-id='{emoji_music}' >🎧</tg-emoji> @{me.username} название — поиск трека в любом чате</b>\n"
-f"<b><tg-emoji emoji-id='{emoji_user}' >🧑‍💻</tg-emoji> /owner — узнать владельца бота</b>")
+f"<b><tg-emoji emoji-id='{emoji_info}'>ℹ️</tg-emoji> Возможности loadF</b>\n\n"
+"Найди трек, который давно искал, или включи «Мою волну» и послушай, что будет дальше.\n\n"
 
+f"<blockquote><tg-emoji emoji-id='{emoji_music}'>🎧</tg-emoji> <b>Поиск музыки</b>\n"
+"В любом чате начни сообщение с имени бота, а через пробел добавь "
+"название трека или имя исполнителя.\n\n"
+f"<b>Пример</b>  <code>@{me.username} Daft Punk — Something About Us</code>\n\n"
+"Выбери песню из результатов, чтобы отправить её прямо в чат."
+"</blockquote>\n\n"
+
+f"<blockquote><tg-emoji emoji-id='{emoji_wave}'>🌊</tg-emoji> <b>Моя волна</b>\n"
+"Открой мини-приложение и нажми <b>«Играть»</b>. "
+"Когда песня закончится, плеер сам включит следующую.\n\n"
+"В плеере можно посмотреть обложку, перемотать песню, "
+"включить повтор или перейти к следующему треку."
+"</blockquote>\n\n"
+
+f"<blockquote><tg-emoji emoji-id='{emoji_user}'>🧑‍💻</tg-emoji> <b>О проекте</b>\n"
+"/owner — узнать, кто создал loadF.\n"
+"Хочешь посмотреть, как устроен бот? Загляни в "
+'<a href="https://github.com/l1unyyy/loadF">репозиторий на GitHub</a>.'
+"</blockquote>"
+)
     await message.answer(text, parse_mode = "HTML")
 
 @router.message(Command("dbstat"))
