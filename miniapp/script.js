@@ -52,7 +52,6 @@ const play = document.getElementById('play');
 const status = document.getElementById('status');
 const shuffle = document.getElementById('shuffle');
 const repeat = document.getElementById('repeat');
-const wave = document.getElementById('wave');
 const seek = document.getElementById('seek');
 const elapsed = document.getElementById('elapsed');
 const durationLabel = document.getElementById('duration');
@@ -71,6 +70,80 @@ let playingUrl = null;
 const coverImage = document.getElementById('track-cover');
 coverImage.onload = () => { coverImage.hidden = false; };
 coverImage.onerror = () => { coverImage.hidden = true; };
+
+const mediaSession = navigator.mediaSession;
+const previousTracks = [];
+
+function updateMediaMetadata(track) {
+  if (!mediaSession || typeof MediaMetadata !== 'function') return;
+  const metadata = new MediaMetadata({
+    title: track.title || 'Без названия',
+    artist: track.performer || ''
+  });
+  mediaSession.metadata = metadata;
+  if (!track.cover) return;
+
+  // Переиспользуем уже загружаемую обложку мини-плеера и HTTP-кеш.
+  const src = coverImage.src;
+  coverImage.decode().then(() => {
+    if (mediaSession.metadata !== metadata) return;
+    metadata.artwork = [{ src, sizes: coverImage.naturalWidth + 'x' + coverImage.naturalHeight }];
+  }).catch(() => {
+    // При недоступной обложке сохраняем название и исполнителя.
+  });
+}
+
+function updateMediaPosition() {
+  if (!mediaSession) return;
+  mediaSession.playbackState = audio.paused || audio.ended ? 'paused' : 'playing';
+  if (!Number.isFinite(audio.duration) || audio.duration <= 0) {
+    mediaSession.setPositionState?.();
+    return;
+  }
+  mediaSession.setPositionState?.({
+    duration: audio.duration,
+    position: Math.max(0, Math.min(audio.currentTime, audio.duration)),
+    playbackRate: audio.playbackRate
+  });
+}
+
+function registerMediaActions() {
+  if (!mediaSession?.setActionHandler) return;
+
+  function seekTo(position) {
+    if (Number.isFinite(audio.duration) && Number.isFinite(position)) {
+      audio.currentTime = Math.max(0, Math.min(position, audio.duration));
+    }
+  }
+
+  const handlers = {
+    play: () => { if (audio.paused) play.click(); },
+    pause: () => audio.pause(),
+    nexttrack: () => skip.click(),
+    previoustrack: () => {
+      if (loading) return;
+      const previous = previousTracks.pop();
+      if (!previous) {
+        seekTo(0);
+        return;
+      }
+      clearQueue();
+      useTrack(previous, null, !audio.paused, false);
+    },
+    seekbackward: ({ seekOffset = 10 }) => seekTo(audio.currentTime - seekOffset),
+    seekforward: ({ seekOffset = 10 }) => seekTo(audio.currentTime + seekOffset),
+    seekto: ({ seekTime }) => seekTo(seekTime)
+  };
+
+  for (const [action, handler] of Object.entries(handlers)) {
+    try {
+      mediaSession.setActionHandler(action, handler);
+    } catch (error) {
+      // WebView может поддерживать только часть системных команд.
+      if (error.name !== 'NotSupportedError' && error.name !== 'TypeError') throw error;
+    }
+  }
+}
 
 async function downloadAhead(entry) {
   const timer = setTimeout(() => entry.controller.abort(), 60000);
@@ -177,24 +250,7 @@ async function nextTrack(startPlaying) {
     // Если файл ещё грузится, обычное воспроизведение использует общий кеш сервера.
     const blob = entry?.blob;
     if (!blob) entry?.controller?.abort();
-    const previousUrl = playingUrl;
-    playingUrl = blob ? URL.createObjectURL(blob) : null;
-    audio.src = playingUrl || track.src;
-    if (previousUrl) URL.revokeObjectURL(previousUrl);
-    currentTrack = track;
-    coverImage.hidden = true;
-    if (track.cover) coverImage.src = track.cover;
-    else coverImage.removeAttribute('src');
-    document.getElementById('track-title').textContent = track.title;
-    document.getElementById('performer').textContent = track.performer;
-    document.getElementById('lyrics-track').textContent = track.title;
-    document.getElementById('lyrics-body').textContent = 'Для этого трека текст пока не добавлен.';
-    const [ink, glow] = palettes[track.id % palettes.length];
-    wave.style.setProperty('--ink', ink);
-    wave.style.setProperty('--glow', glow);
-    updateTimeline(0, 0);
-    showPlayback(false, startPlaying ? 'Запускаю…' : 'Готов к запуску');
-    if (startPlaying) startPlayback();
+    useTrack(track, blob, startPlaying);
   } catch (error) {
     const message = error.name === 'Error' ? error.message : 'Не удалось получить трек. Попробуй ещё раз.';
     showPlayback(false, message);
@@ -205,6 +261,115 @@ async function nextTrack(startPlaying) {
     skip.disabled = false;
   }
 }
+
+function useTrack(track, blob, startPlaying, rememberPrevious = true) {
+  if (rememberPrevious && currentTrack && currentTrack.id !== track.id) {
+    previousTracks.push(currentTrack);
+    if (previousTracks.length > 50) previousTracks.shift();
+  }
+  const previousUrl = playingUrl;
+  playingUrl = blob ? URL.createObjectURL(blob) : null;
+  audio.src = playingUrl || track.src;
+  if (previousUrl) URL.revokeObjectURL(previousUrl);
+  currentTrack = track;
+  coverImage.hidden = true;
+  if (track.cover) coverImage.src = track.cover;
+  else coverImage.removeAttribute('src');
+  updateMediaMetadata(track);
+  updateMediaPosition();
+  document.getElementById('track-title').textContent = track.title;
+  document.getElementById('performer').textContent = track.performer;
+  document.getElementById('lyrics-track').textContent = track.title;
+  document.getElementById('lyrics-body').textContent = 'Для этого трека текст пока не добавлен.';
+  const [ink, glow] = palettes[track.id % palettes.length];
+  app.style.setProperty('--ink', ink);
+  app.style.setProperty('--glow', glow);
+  updateTimeline(0, 0);
+  showPlayback(false, startPlaying ? 'Запускаю…' : 'Готов к запуску');
+  if (startPlaying) startPlayback();
+}
+
+const searchForm = document.getElementById('track-search');
+const searchInput = document.getElementById('search-query');
+const panel = document.getElementById('search-results');
+const results = document.getElementById('search-matches');
+let searchTimer;
+let searchRequest;
+
+function closeSearch() {
+  clearTimeout(searchTimer);
+  searchRequest?.abort();
+  panel.hidden = true;
+}
+
+async function searchTracks() {
+  const request = new AbortController();
+  searchRequest = request;
+  const query = new URLSearchParams({ q: searchInput.value.trim() });
+  try {
+    const response = await fetch('/api/wave/search?' + query, { signal: request.signal });
+    if (!response.ok) throw new Error('Search failed');
+    const tracks = await response.json();
+    if (request.signal.aborted) return;
+    results.replaceChildren();
+    for (const track of tracks) {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'search-result';
+      row.textContent = track.title;
+      if (track.performer) {
+        const artist = document.createElement('small');
+        artist.textContent = track.performer;
+        row.append(artist);
+      }
+      row.addEventListener('click', () => {
+        if (loading) {
+          statusLine.textContent = 'Плеер загружает трек. Попробуй ещё раз.';
+          return;
+        }
+        closeSearch();
+        searchInput.value = '';
+        document.querySelector('[data-screen="wave"]').click();
+        document.getElementById('play').focus({ preventScroll: true });
+        audio.pause();
+        clearQueue();
+        useTrack(track, null, true);
+      });
+      results.append(row);
+    }
+    statusLine.textContent = tracks.length ? '' : 'Треки не найдены';
+  } catch {
+    if (!request.signal.aborted) statusLine.textContent = 'Поиск недоступен. Попробуй ещё раз.';
+  }
+}
+
+const statusLine = document.getElementById('search-status');
+
+function scheduleSearch(delay) {
+  closeSearch();
+  results.replaceChildren();
+  statusLine.textContent = '';
+  if (searchInput.value.trim().length < 2) return;
+  panel.hidden = false;
+  statusLine.textContent = 'Ищу…';
+  searchTimer = setTimeout(searchTracks, delay);
+}
+
+searchInput.addEventListener('input', () => scheduleSearch(280));
+searchInput.addEventListener('focus', () => scheduleSearch(0));
+searchForm.addEventListener('submit', event => {
+  event.preventDefault();
+  scheduleSearch(0);
+});
+searchForm.addEventListener('keydown', event => {
+  if (event.key === 'Escape') {
+    searchInput.focus();
+    closeSearch();
+  }
+});
+document.addEventListener('pointerdown', event => {
+  if (!searchForm.contains(event.target)) closeSearch();
+});
 
 function clock(seconds) {
   const whole = Math.floor(seconds);
@@ -232,6 +397,10 @@ seek.addEventListener('input', () => {
     updateTimeline(audio.currentTime, audio.duration);
   }
 });
+for (const event of ['playing', 'pause', 'ended', 'emptied', 'durationchange', 'seeked', 'ratechange']) {
+  audio.addEventListener(event, updateMediaPosition);
+}
+registerMediaActions();
 nextTrack(false);
 updateTimeline(audio.currentTime, audio.duration);
 

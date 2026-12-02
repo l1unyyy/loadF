@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Моя волна</title>
-<link rel="stylesheet" href="style.css?v=5c7a788732">
+<link rel="stylesheet" href="style.css?v=7b03ca7ec9">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
@@ -14,6 +14,20 @@
       <button class="icon-btn" aria-label="Инфо" aria-haspopup="dialog" data-dialog="about">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
       </button>
+      <form class="track-search" id="track-search" role="search">
+        <div class="track-search__field">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+            <circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/>
+          </svg>
+          <input id="search-query" type="search" aria-label="Поиск музыки" maxlength="120"
+                 autocomplete="off" enterkeyhint="search">
+        </div>
+        <div class="track-search__panel" id="search-results" hidden>
+          <p id="search-status" role="status"></p>
+          <div id="search-matches"></div>
+        </div>
+      </form>
       <button class="icon-btn" aria-label="Настройки" aria-haspopup="dialog" data-dialog="settings">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="12" cy="12" r="3"/>
@@ -184,6 +198,6 @@
       <p>Спасибо, что вы здесь 💜</p>
     </article>
   </dialog>
-<script src="script.js?v=59953d62ea"></script>
+<script src="script.js?v=fbf5cb3217"></script>
 </body>
 </html>
