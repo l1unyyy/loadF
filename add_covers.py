@@ -265,6 +265,14 @@ async def process(bot, track_id, file_id, msg_id, state, dry, strict):
     log.info("#%s %s — %s: обложка добавлена", track_id, a.performer, a.title)
     return f"добавлена ({tier})"
 
+async def retry_thumbnail_call(call):
+    while True:
+        try:
+            return await call()
+        
+        except TelegramRetryAfter as error:
+            log.warning("Лимит тг : ожидаю %s c", error.retry_after+1)
+            await asyncio.sleep(error.retry_after+1)
 
 async def sync_thumbnails(bot, limit, delay):
     """Read existing channel art without downloading or editing the music."""
