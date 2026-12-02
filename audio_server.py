@@ -30,6 +30,7 @@ class AudioServer:
     def __init__(self, bot):
         self.bot = bot
         self.pending = {}
+        self.cover_slots = asyncio.Semaphore(2)
         self.files = {}
         self.uploads = {}
         # Один yt-dlp/FFmpeg за раз для VPS с 1 ГБ RAM.
@@ -113,7 +114,7 @@ class AudioServer:
         else:
             task = self.pending.get(uid)
             if task is None:
-                if len(self.pending) + len(self.uploads) >= MAX_PENDING:
+                if self.audio_slots_full():
                     raise web.HTTPServiceUnavailable(headers={"Retry-After": "5"})
                 task = asyncio.create_task(self.prepare_track(uid, candidate))
                 self.pending[uid] = task
@@ -220,6 +221,12 @@ class AudioServer:
         return web.json_response([self.track_info(row) for row in rows],
                                  headers={"Cache-Control": "no-store"})
 
+    def audio_slots_full(self):
+        audio_downloads = sum(
+            1 for key in self.pending if not isinstance(key, tuple) or key[0] != "cover"
+        )
+        return audio_downloads + len(self.uploads) >= MAX_PENDING
+
     async def wave_cover(self, request):
         track_id = int(request.match_info["track_id"])
         row = db.con.execute("""
@@ -228,7 +235,15 @@ class AudioServer:
         """, (track_id,)).fetchone()
         if not row or not row[0]:
             raise web.HTTPNotFound(headers={"Cache-Control": "no-store"})
-        response = await self.catalog_file(("cover", track_id, row[0]), row[0])
+        key = ("cover", track_id, row[0])
+        if key in self.files or key in self.pending:
+            response = await self.catalog_file(key, row[0])
+        else:
+            try:
+                await asyncio.wait_for(self.cover_slots.acquire(), timeout=12)
+            except asyncio.TimeoutError:
+                raise web.HTTPServiceUnavailable(headers={"Retry-After": "2"})
+            response = await self.catalog_file(key, row[0], reserved_cover_slot=True)
         response.content_type = "image/jpeg"
         response.headers["Cache-Control"] = "private, max-age=3600"
         return response
@@ -265,18 +280,24 @@ class AudioServer:
         file_id, _ = row
         return await self.catalog_file(("catalog", track_id, file_id), file_id)
 
-    async def catalog_file(self, key, file_id):
+    async def catalog_file(self, key, file_id, reserved_cover_slot=False):
         cached = self.files.get(key)
         if cached:
+            if reserved_cover_slot:
+                self.cover_slots.release()
             path, directory, _ = cached
             self.files[key] = (path, directory, monotonic() + FILE_TTL)
         else:
             task = self.pending.get(key)
             if task is None:
-                if len(self.pending) + len(self.uploads) >= MAX_PENDING:
+                if key[0] != "cover" and self.audio_slots_full():
                     raise web.HTTPServiceUnavailable(headers={"Retry-After": "5"})
                 task = asyncio.create_task(self.download_catalog_file(key, file_id))
                 self.pending[key] = task
+                if reserved_cover_slot:
+                    task.add_done_callback(lambda _: self.cover_slots.release())
+            elif reserved_cover_slot:
+                self.cover_slots.release()
             path = await asyncio.shield(task)
         mime_type = mimetypes.guess_type(str(path))[0] or "application/octet-stream"
         return web.FileResponse(path, headers={"Content-Type": mime_type})

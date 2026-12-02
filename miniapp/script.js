@@ -685,7 +685,7 @@ function closeSearch() {
   panel.hidden = true;
 }
 
-function trackRow(track, index = 0) {
+function trackRow(track, index = 0, prioritizeCover = false) {
   const row = document.createElement('button');
   row.type = 'button';
   row.className = 'search-result';
@@ -699,7 +699,8 @@ function trackRow(track, index = 0) {
   if (track.cover) {
     const image = new Image(36, 36);
     image.alt = '';
-    image.loading = 'lazy';
+    image.loading = prioritizeCover ? 'eager' : 'lazy';
+    if (prioritizeCover) image.fetchPriority = 'high';
     image.decoding = 'async';
     image.addEventListener('error', () => { image.hidden = true; }, { once: true });
     image.src = track.cover;
@@ -753,7 +754,7 @@ async function searchTracks() {
     if (request.signal.aborted) return;
     results.replaceChildren();
     for (const [index, track] of tracks.entries()) {
-      results.append(trackRow(track, index));
+      results.append(trackRow(track, index, index < 4));
     }
     statusLine.textContent = tracks.length ? '' : 'Треки не найдены';
   } catch {
