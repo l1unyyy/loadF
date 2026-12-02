@@ -209,6 +209,21 @@ class AudioServer:
             headers={"Cache-Control": "no-store"},
         )
 
+    async def wave_artists(self, request):
+        query = request.query.get("q", "").strip()
+        if len(query) > 120:
+            raise web.HTTPBadRequest(text="Слишком длинный запрос")
+        return web.json_response(db.wave_artists(query) if query else [])
+
+    async def wave_starter(self, request):
+        artists = [
+            name for name in request.query.getall("artist", [])[:8]
+            if 0 < len(name) <= 120
+        ]
+        rows = db.wave_starter(artists)
+        return web.json_response([self.track_info(row) for row in rows],
+                                 headers={"Cache-Control": "no-store"})
+
     async def wave_queue(self, request):
         try:
             excluded = [int(value) for value in request.query["exclude"].split(",")]
@@ -339,6 +354,8 @@ async def serve_audio(bot):
     app.router.add_get("/api/wave/next", service.wave_next)
     app.router.add_get(r"/api/wave/audio/{track_id:[0-9]{1,18}}", service.wave_audio)
     app.router.add_get("/api/wave/search", service.wave_search)
+    app.router.add_get("/api/wave/artists", service.wave_artists)
+    app.router.add_get("/api/wave/starter", service.wave_starter)
     app.router.add_get("/api/wave/queue", service.wave_queue)
     app.router.add_get(r"/api/wave/cover/{track_id:[0-9]{1,18}}", service.wave_cover)
     runner = web.AppRunner(app)

@@ -227,6 +227,30 @@ def wave_queue(after, excluded, shuffled, limit):
         params.append(after)
     return con.execute(sql + " LIMIT ?", (*params, limit)).fetchall()
 
+def wave_artists(query):
+    return [row[0] for row in con.execute(
+        f"""SELECT DISTINCT t.performer FROM tracks t WHERE {AVAILABLE}
+            AND length(t.performer) BETWEEN 1 AND 120
+            AND instr(casefold(t.performer), ?) > 0
+            ORDER BY instr(casefold(t.performer), ?), t.performer LIMIT 12""",
+        (query.casefold(), query.casefold()),
+    )]
+
+
+def wave_starter(performers):
+    if not performers:
+        return []
+    placeholders = ",".join("?" for _ in performers)
+    return con.execute(
+        f"""SELECT id, title, performer FROM (
+                SELECT t.id, t.title, t.performer,
+                       row_number() OVER (PARTITION BY t.performer ORDER BY random()) AS turn
+                FROM tracks t WHERE {AVAILABLE} AND t.performer IN ({placeholders})
+            ) ORDER BY turn, random() LIMIT 5""",
+        performers,
+    ).fetchall()
+
+
 def wave_candidates(excluded, performers, limit):
     preferred = []
     if performers:

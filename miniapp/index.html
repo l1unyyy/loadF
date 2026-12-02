@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400..900&amp;display=swap">
-<link rel="stylesheet" href="style.css?v=e349c6edde">
+<link rel="stylesheet" href="style.css?v=462003185e">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
@@ -189,6 +189,24 @@
 
   </div>
 
+  <dialog class="sheet" id="wave-setup" aria-labelledby="wave-setup-title">
+    <div class="sheet__header">
+      <h2 id="wave-setup-title">Кого ты слушаешь?</h2>
+    </div>
+    <div class="sheet__body wave-setup__body">
+      <p>Выбери до 8 исполнителей. С их треков начнётся твоя волна.</p>
+      <input id="wave-artist-query" type="search" aria-label="Поиск исполнителей"
+             placeholder="Имя исполнителя" maxlength="120" autocomplete="off">
+      <div id="wave-artist-selected" class="wave-setup__choices" aria-label="Выбранные исполнители"></div>
+      <p id="wave-artist-status" role="status">Начни вводить имя исполнителя.</p>
+      <div id="wave-artist-results" class="wave-setup__choices" aria-label="Результаты поиска"></div>
+    </div>
+    <div class="wave-setup__actions">
+      <button type="button" class="about__action" id="wave-setup-skip">Пропустить</button>
+      <button type="button" class="about__action about__action--primary" id="wave-setup-start" disabled>Собрать волну</button>
+    </div>
+  </dialog>
+
   <dialog class="sheet" id="lyrics" aria-labelledby="lyrics-title">
     <div class="sheet__header">
       <h2 id="lyrics-title">Текст песни</h2>
@@ -266,6 +284,6 @@
       <p class="about__thanks">Спасибо, что вы здесь 💜</p>
     </div>
   </dialog>
-<script src="script.js?v=e0e6ba0f3f"></script>
+<script src="script.js?v=22737562c4"></script>
 </body>
 </html>

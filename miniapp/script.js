@@ -356,8 +356,21 @@ function saveWaveTaste() {
   }
 }
 
+const waveSetupKey = waveTasteKey + '.setup';
+let startingArtists = null;
+try {
+  const saved = JSON.parse(localStorage.getItem(waveSetupKey));
+  if (Array.isArray(saved)) startingArtists = saved.filter(artist => typeof artist === 'string').slice(0, 8);
+} catch {
+  // При недоступном хранилище выбор действует в текущем сеансе.
+}
+
 function wavePreferences() {
   const preferences = new Map([...waveHistory].map(([artist, counts]) => [artist, [...counts]]));
+  for (const artist of startingArtists ?? []) {
+    const [yes, no] = preferences.get(artist) ?? [0, 0];
+    preferences.set(artist, [yes + 2, no]);
+  }
   for (const [artist, positive] of [
     ...[...reactions.values()].filter(Boolean).map(track => [track.performer, true]),
     ...[...waveDislikes.values()].map(artist => [artist, false])
@@ -955,8 +968,122 @@ function restoreLastTrack() {
   previous.disabled = false;
 }
 
+function openWaveSetup() {
+  const dialog = document.getElementById('wave-setup');
+  const input = document.getElementById('wave-artist-query');
+  const selected = document.getElementById('wave-artist-selected');
+  const results = document.getElementById('wave-artist-results');
+  const feedback = document.getElementById('wave-artist-status');
+  const start = document.getElementById('wave-setup-start');
+  const skipSetup = document.getElementById('wave-setup-skip');
+  const choices = new Set();
+  let artists = [];
+  let searchTimer;
+  let searchRequest;
+  let submitting = false;
+
+  function artistButton(name) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = name;
+    button.setAttribute('aria-pressed', String(choices.has(name)));
+    button.disabled = submitting || (choices.size >= 8 && !choices.has(name));
+    button.onclick = () => {
+      if (choices.has(name)) choices.delete(name);
+      else if (choices.size < 8) choices.add(name);
+      render();
+    };
+    return button;
+  }
+
+  function render() {
+    selected.replaceChildren(...[...choices].map(artistButton));
+    results.replaceChildren(...artists.filter(name => !choices.has(name)).map(artistButton));
+    start.disabled = submitting || !choices.size;
+  }
+
+  function finish(tracks = []) {
+    searchRequest?.abort();
+    clearTimeout(searchTimer);
+    startingArtists = tracks.length ? [...choices] : [];
+    try {
+      localStorage.setItem(waveSetupKey, JSON.stringify(startingArtists));
+    } catch {
+      // Продолжаем с выбранными исполнителями в текущем сеансе.
+    }
+    dialog.close();
+    if (tracks.length) {
+      upcoming.push(...tracks.map(track => ({ track })));
+      nextTrack(false);
+    } else restoreLastTrack();
+  }
+
+  input.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchRequest?.abort();
+    const q = input.value.trim();
+    artists = [];
+    render();
+    feedback.textContent = q ? 'Ищу исполнителей…' : 'Начни вводить имя исполнителя.';
+    if (!q) return;
+    searchTimer = setTimeout(async () => {
+      const request = new AbortController();
+      searchRequest = request;
+      try {
+        const response = await fetch('/api/wave/artists?' + new URLSearchParams({ q }), { signal: request.signal });
+        if (!response.ok) throw new Error();
+        const matches = await response.json();
+        if (request.signal.aborted) return;
+        artists = matches;
+        feedback.textContent = artists.length ? '' : 'Исполнители не найдены.';
+        render();
+      } catch {
+        if (!request.signal.aborted) feedback.textContent = 'Поиск недоступен. Попробуй ещё раз.';
+      }
+    }, 250);
+  });
+
+  start.addEventListener('click', async () => {
+    if (submitting || !choices.size) return;
+    submitting = true;
+    searchRequest?.abort();
+    clearTimeout(searchTimer);
+    input.disabled = skipSetup.disabled = true;
+    render();
+    feedback.textContent = 'Собираю первые треки…';
+    try {
+      const query = new URLSearchParams();
+      for (const name of choices) query.append('artist', name);
+      const response = await fetch('/api/wave/starter?' + query, {
+        signal: AbortSignal.timeout(10000)
+      });
+      if (!response.ok) throw new Error();
+      const tracks = await response.json();
+      if (!tracks.length) {
+        feedback.textContent = 'Треки не найдены. Выбери других исполнителей или пропусти этот шаг.';
+        return;
+      }
+      finish(tracks);
+    } catch {
+      feedback.textContent = 'Не удалось собрать волну. Попробуй ещё раз или пропусти этот шаг.';
+    } finally {
+      submitting = false;
+      input.disabled = skipSetup.disabled = false;
+      render();
+    }
+  });
+
+  skipSetup.addEventListener('click', () => finish());
+  dialog.addEventListener('cancel', event => {
+    event.preventDefault();
+    if (!submitting) finish();
+  });
+  dialog.showModal();
+}
+
 registerMediaActions();
-restoreLastTrack();
+if (startingArtists === null) openWaveSetup();
+else restoreLastTrack();
 updateTimeline(audio.currentTime, audio.duration);
 
 play.addEventListener('click', () => {
@@ -1040,7 +1167,7 @@ document.querySelectorAll('[data-dialog]').forEach((button) => {
   });
 });
 
-document.querySelectorAll('.sheet').forEach(dialog => {
+document.querySelectorAll('.sheet:not(#wave-setup)').forEach(dialog => {
   function closeSheet(event) {
     event.preventDefault();
     if (dialog.classList.contains('is-closing')) return;

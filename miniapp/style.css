@@ -1263,3 +1263,39 @@ button:focus:not(:focus-visible) { outline: none; }
     height: 300px;
   }
 }
+
+#wave-setup { min-height: min(460px, 72dvh); }
+.wave-setup__body { flex: 1; display: grid; align-content: start; gap: var(--space-3); }
+.wave-setup__body p { color: var(--ink-secondary); }
+#wave-artist-query {
+  width: 100%;
+  min-height: 44px;
+  padding-inline: var(--space-4);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  color: var(--text);
+  font: inherit;
+}
+.wave-setup__choices { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.wave-setup__choices:empty { display: none; }
+.wave-setup__choices button {
+  min-height: 44px;
+  padding-inline: var(--space-3);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  color: var(--text);
+  font: inherit;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.wave-setup__choices button[aria-pressed="true"] { border-color: var(--signal); }
+.wave-setup__choices button:disabled, .wave-setup__actions button:disabled { opacity: .5; }
+.wave-setup__actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+}
+.wave-setup__actions button { font: inherit; }
