@@ -217,7 +217,14 @@ class AudioServer:
         except (KeyError, ValueError):
             raise web.HTTPBadRequest(text="Некорректная очередь")
         limit = WAVE_PREFETCH_LIMIT + 1 - len(excluded)
-        rows = db.wave_queue(excluded[-1], excluded, request.query.get("shuffle") == "1", limit)
+        if limit and request.query.get("personalized") == "1":
+            performers = [
+                name for name in request.query.getall("artist", [])[:8]
+                if 0 < len(name) <= 120
+            ]
+            rows = db.wave_candidates(excluded, performers, limit * 2)
+        else:
+            rows = db.wave_queue(excluded[-1], excluded, request.query.get("shuffle") == "1", limit)
         return web.json_response([self.track_info(row) for row in rows],
                                  headers={"Cache-Control": "no-store"})
 

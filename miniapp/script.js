@@ -333,6 +333,96 @@ function clearQueue() {
   }
 }
 
+// Один набор параметров Beta на исполнителя. Сигналы прослушивания храним локально.
+const waveTasteKey = 'loadF.waveTaste.' + (tg?.initDataUnsafe?.user?.id ?? 'guest');
+let waveHistory = new Map();
+let waveDislikes = new Map();
+try {
+  const saved = JSON.parse(localStorage.getItem(waveTasteKey));
+  waveHistory = new Map(saved?.history ?? []);
+  waveDislikes = new Map(saved?.dislikes ?? []);
+} catch {
+  // При недоступном хранилище волна обучается в текущем сеансе.
+}
+
+function saveWaveTaste() {
+  try {
+    localStorage.setItem(waveTasteKey, JSON.stringify({
+      history: [...waveHistory],
+      dislikes: [...waveDislikes]
+    }));
+  } catch {
+    // Продолжаем воспроизведение при недоступном хранилище.
+  }
+}
+
+function wavePreferences() {
+  const preferences = new Map([...waveHistory].map(([artist, counts]) => [artist, [...counts]]));
+  for (const [artist, positive] of [
+    ...[...reactions.values()].filter(Boolean).map(track => [track.performer, true]),
+    ...[...waveDislikes.values()].map(artist => [artist, false])
+  ]) {
+    if (!artist) continue;
+    const counts = preferences.get(artist) ?? [0, 0];
+    counts[positive ? 0 : 1] += 3;
+    preferences.set(artist, counts);
+  }
+  return preferences;
+}
+
+function recordWaveListening() {
+  const artist = currentTrack?.performer;
+  if (!artist || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
+  if (reactions.has(String(currentTrack.id)) || waveDislikes.has(String(currentTrack.id))) return;
+  const played = audio.played;
+  let seconds = 0;
+  for (let i = 0; i < played.length; i++) seconds += played.end(i) - played.start(i);
+  if (!seconds) return;
+  const fraction = Math.min(1, seconds / audio.duration);
+  const [yes, no] = waveHistory.get(artist) ?? [0, 0];
+  const reward = fraction >= .9 ? 1 : fraction >= .5 ? .65 : fraction >= .2 ? .35 : 0;
+  // Постепенно уменьшаем вес старых прослушиваний.
+  waveHistory.set(artist, [yes * .95 + reward, no * .95 + 1 - reward]);
+  saveWaveTaste();
+}
+
+// Marsaglia–Tsang для Gamma(shape >= 1); отношение двух Gamma даёт Beta.
+function sampleGamma(shape) {
+  const d = shape - 1 / 3;
+  const c = 1 / Math.sqrt(9 * d);
+  while (true) {
+    const normal = Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
+    const base = 1 + c * normal;
+    if (base <= 0) continue;
+    const v = base ** 3;
+    const u = Math.random();
+    if (Math.log(u) < .5 * normal ** 2 + d * (1 - v + Math.log(v))) return d * v;
+  }
+}
+
+function rankWaveTracks(tracks, preferences) {
+  const scores = new Map();
+  const candidates = tracks.filter(track => !waveDislikes.has(String(track.id))
+    && reactions.get(String(track.id)) !== false);
+  for (const track of candidates) {
+    if (scores.has(track.performer)) continue;
+    const [yes, no] = preferences.get(track.performer) ?? [0, 0];
+    const positive = sampleGamma(1 + yes);
+    scores.set(track.performer, positive / (positive + sampleGamma(1 + no)));
+  }
+
+  const ranked = [];
+  const counts = new Map();
+  while (candidates.length) {
+    const score = track => scores.get(track.performer) / (1 + (counts.get(track.performer) ?? 0));
+    const best = candidates.reduce((index, track, i) => score(track) > score(candidates[index]) ? i : index, 0);
+    const [track] = candidates.splice(best, 1);
+    ranked.push(track);
+    counts.set(track.performer, (counts.get(track.performer) ?? 0) + 1);
+  }
+  return ranked;
+}
+
 async function fillQueue() {
   if (audio.paused || audio.loop || !currentTrack || listing || upcoming.length >= WAVE_PREFETCH_LIMIT) return;
   const version = generation;
@@ -344,6 +434,14 @@ async function fillQueue() {
     exclude: ids.join(','),
     shuffle: shuffle.getAttribute('aria-pressed') === 'true' ? '1' : '0'
   });
+  const preferences = wavePreferences();
+  const personalized = query.get('shuffle') !== '1' && preferences.size > 0;
+  if (personalized) {
+    query.set('personalized', '1');
+    const preferred = [...preferences].filter(([, [yes, no]]) => yes > no);
+    preferred.sort((a, b) => (b[1][0] - b[1][1]) - (a[1][0] - a[1][1]));
+    for (const [artist] of preferred.slice(0, 8)) query.append('artist', artist);
+  }
   const timer = setTimeout(() => controller.abort(), 10000);
   const job = fetch('/api/wave/queue?' + query, { signal: controller.signal })
     .then(async response => {
@@ -352,7 +450,8 @@ async function fillQueue() {
       if (version !== generation) return;
       consumedDuringRequest = upcoming.length < queuedAtRequest;
       const availableSlots = WAVE_PREFETCH_LIMIT - upcoming.length;
-      for (const track of tracks.slice(0, availableSlots)) upcoming.push({ track });
+      const ordered = personalized ? rankWaveTracks(tracks, wavePreferences()) : tracks;
+      for (const track of ordered.slice(0, availableSlots)) upcoming.push({ track });
       startDownloads();
     })
     .catch(() => {})
@@ -662,6 +761,9 @@ function reactToTrack(positive) {
   const wasSelected = (positive ? like : dislike).getAttribute('aria-pressed') === 'true';
   reactions.delete(id);
   if (!wasSelected) reactions.set(id, positive ? currentTrack : false);
+  if (!positive && !wasSelected && currentTrack.performer) waveDislikes.set(id, currentTrack.performer);
+  else waveDislikes.delete(id);
+  saveWaveTaste();
   if (positive || !wasSelected) queueFavoriteChange(id, positive && !wasSelected);
   saveReactions();
   updateReactionButtons();
@@ -890,9 +992,13 @@ audio.addEventListener('error', () => {
   showPlayback(false, 'Трек недоступен. Нажми «Дальше».');
   haptic('notificationOccurred', 'error');
 });
-audio.addEventListener('ended', () => nextTrack(true));
+audio.addEventListener('ended', () => {
+  if (!loading) recordWaveListening();
+  nextTrack(true);
+});
 
 skip.addEventListener('click', () => {
+  if (!loading) recordWaveListening();
   haptic('impactOccurred', 'light');
   nextTrack(true);
 });

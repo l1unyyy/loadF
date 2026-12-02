@@ -227,6 +227,21 @@ def wave_queue(after, excluded, shuffled, limit):
         params.append(after)
     return con.execute(sql + " LIMIT ?", (*params, limit)).fetchall()
 
+def wave_candidates(excluded, performers, limit):
+    preferred = []
+    if performers:
+        artists = ",".join("?" for _ in performers)
+        excluded_ids = ",".join("?" for _ in excluded)
+        preferred = con.execute(
+            f"""SELECT t.id, t.title, t.performer FROM tracks t WHERE {AVAILABLE}
+                AND t.performer IN ({artists}) AND t.id NOT IN ({excluded_ids})
+                ORDER BY random() LIMIT ?""",
+            (*performers, *excluded, limit // 2),
+        ).fetchall()
+    blocked = [*excluded, *(row[0] for row in preferred)]
+    return preferred + wave_queue(0, blocked, True, limit - len(preferred))
+
+
 def sync_miniapp_favorites(telegram_id, legacy_ids, changes):
     with con:
         con.execute("INSERT OR IGNORE INTO miniapp_users(telegram_id) VALUES (?)", (telegram_id,))
