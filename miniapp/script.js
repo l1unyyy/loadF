@@ -836,8 +836,25 @@ seek.addEventListener('input', () => {
 for (const event of ['playing', 'pause', 'ended', 'emptied', 'durationchange', 'seeked', 'ratechange']) {
   audio.addEventListener(event, updateMediaPosition);
 }
+const lastTrackKey = 'loadF.lastTrack.' + (tg?.initDataUnsafe?.user?.id ?? 'guest');
+
+function restoreLastTrack() {
+  let track;
+  try {
+    track = JSON.parse(localStorage.getItem(lastTrackKey) ?? localStorage.getItem('loadF.lastTrack'));
+  } catch {
+    // Без пригодной записи откроется обычная «Моя волна».
+  }
+  if (!track?.id || typeof track.src !== 'string' || !track.src) {
+    nextTrack(false);
+    return;
+  }
+  useTrack(track, null, false);
+  previous.disabled = false;
+}
+
 registerMediaActions();
-nextTrack(false);
+restoreLastTrack();
 updateTimeline(audio.currentTime, audio.duration);
 
 play.addEventListener('click', () => {
@@ -853,6 +870,13 @@ play.addEventListener('click', () => {
   }
 });
 audio.addEventListener('playing', () => {
+  if (currentTrack) {
+    try {
+      localStorage.setItem(lastTrackKey, JSON.stringify(currentTrack));
+    } catch {
+      // Продолжаем воспроизведение при недоступном хранилище.
+    }
+  }
   // WebKit can restore its default commands when audio becomes active.
   registerMediaActions();
   showPlayback(true, 'Играет');
@@ -952,7 +976,7 @@ aboutDialog.addEventListener('click', event => {
   pressedAboutBackdrop = false;
 });
 
-aboutDialog.querySelectorAll('[data-open]').forEach(link => {
+document.querySelectorAll('a[data-open]').forEach(link => {
   link.addEventListener('click', event => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
