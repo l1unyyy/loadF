@@ -265,14 +265,15 @@ async def process(bot, track_id, file_id, msg_id, state, dry, strict):
     log.info("#%s %s — %s: обложка добавлена", track_id, a.performer, a.title)
     return f"добавлена ({tier})"
 
+
 async def retry_thumbnail_call(call):
     while True:
         try:
             return await call()
-        
         except TelegramRetryAfter as error:
-            log.warning("Лимит тг : ожидаю %s c", error.retry_after+1)
-            await asyncio.sleep(error.retry_after+1)
+            log.warning("Лимит Telegram при синхронизации: жду %s с", error.retry_after + 1)
+            await asyncio.sleep(error.retry_after + 1)
+
 
 async def sync_thumbnails(bot, limit, delay):
     """Read existing channel art without downloading or editing the music."""
@@ -284,10 +285,12 @@ async def sync_thumbnails(bot, limit, delay):
     """, (limit,)).fetchall()
     total = len(rows)
     found = 0
+    failed = 0
+    delay = max(1.0, delay)
     log.info("Синхронизация обложек: записей к проверке — %d", total)
     for position, (track_id, file_id, msg_id) in enumerate(rows, 1):
         try:
-            msg = await retry(lambda: bot.forward_message(
+            msg = await retry_thumbnail_call(lambda: bot.forward_message(
                 ADMIN_ID, CHANNEL, msg_id, disable_notification=True))
             try:
                 if msg.audio:
@@ -296,13 +299,19 @@ async def sync_thumbnails(bot, limit, delay):
                     if msg.audio.thumbnail:
                         found += 1
             finally:
-                await retry(lambda: bot.delete_message(ADMIN_ID, msg.message_id))
+                await asyncio.sleep(1)
+                await retry_thumbnail_call(lambda: bot.delete_message(ADMIN_ID, msg.message_id))
         except TelegramBadRequest as error:
-            log.warning("Обложка #%s: %s", track_id, error)
+            failed += 1
+            log.warning("Обложка #%s: Telegram вернул Bad Request (%s). Продолжаю после паузы.",
+                        track_id, error)
+            await asyncio.sleep(10)
         if position == 1 or position % 10 == 0 or position == total:
             log.info("Проверено %d/%d · обложек найдено %d", position, total, found)
         if position < total:
             await asyncio.sleep(delay)
+    log.info("Синхронизация завершена: проверено %d · обложек найдено %d · ошибок %d",
+             total, found, failed)
 
 
 async def main():
