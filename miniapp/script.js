@@ -339,19 +339,24 @@ function showPlayback(playing, message) {
 }
 
 async function startPlayback() {
+  const track = currentTrack;
+  status.textContent = 'Загружаю аудио…';
+  if (audio.error) audio.load();
   try {
     await audio.play();
   } catch (error) {
+    if (track !== currentTrack || error.name === 'AbortError') return;
     if (error.name === 'NotAllowedError') showPlayback(false, 'Нажми «Играть»');
-    else if (error.name !== 'AbortError') showPlayback(false, 'Трек недоступен. Нажми «Дальше».');
+    else showPlayback(false, 'Трек недоступен. Нажми «Дальше».');
   }
 }
+
+let playWhenSelected = false;
 
 async function nextTrack(startPlaying) {
   if (loading) return;
   loading = true;
-  play.disabled = true;
-  scenePlay.disabled = true;
+  playWhenSelected = startPlaying;
   skip.disabled = true;
   previous.disabled = true;
   audio.pause();
@@ -379,7 +384,7 @@ async function nextTrack(startPlaying) {
     // Если файл ещё грузится, обычное воспроизведение использует общий кеш сервера.
     const blob = entry?.blob;
     if (!blob) entry?.controller?.abort();
-    useTrack(track, blob, startPlaying);
+    useTrack(track, blob, playWhenSelected);
   } catch (error) {
     const message = error.name === 'Error' ? error.message : 'Не удалось получить трек. Попробуй ещё раз.';
     showPlayback(false, message);
@@ -387,8 +392,7 @@ async function nextTrack(startPlaying) {
   } finally {
     clearTimeout(timeout);
     loading = false;
-    play.disabled = false;
-    scenePlay.disabled = false;
+    playWhenSelected = false;
     skip.disabled = false;
     previous.disabled = !currentTrack;
   }
@@ -795,9 +799,15 @@ updateTimeline(audio.currentTime, audio.duration);
 
 play.addEventListener('click', () => {
   haptic('impactOccurred', 'light');
-  if (!currentTrack) nextTrack(true);
+  if (loading) {
+    playWhenSelected = !playWhenSelected;
+    status.textContent = playWhenSelected ? 'Подбираю трек для запуска…' : 'Выбираю трек…';
+  } else if (!currentTrack) nextTrack(true);
   else if (audio.paused) startPlayback();
-  else audio.pause();
+  else {
+    audio.pause();
+    showPlayback(false, 'Пауза');
+  }
 });
 audio.addEventListener('playing', () => {
   // WebKit can restore its default commands when audio becomes active.
