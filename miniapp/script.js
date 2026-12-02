@@ -1,3 +1,4 @@
+(async () => {
 // Safari может передавать жест масштабирования отдельно от touch-action.
 for (const event of ['gesturestart', 'gesturechange']) {
   document.addEventListener(event, gesture => gesture.preventDefault(), { passive: false });
@@ -22,10 +23,25 @@ if (tg) {
   }
 }
 
+async function fetchWithTimeout(url, options = {}, timeout = 10000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  try {
+    const response = await fetch(url, { ...options, signal: controller.signal });
+    // These endpoints have small JSON responses. Buffer the body under the same deadline.
+    const body = await response.arrayBuffer();
+    return new Response(body, {
+      status: response.status, statusText: response.statusText, headers: response.headers
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function loadProfileBadge() {
   if (!tg?.initData) return;
   try {
-    const response = await fetch('/api/profile', { method: 'POST', body: tg.initData });
+    const response = await fetchWithTimeout('/api/profile', { method: 'POST', body: tg.initData }, 5000);
     if (response.ok) {
       const profile = await response.json();
       document.getElementById('owner-badge').hidden = profile.owner !== true;
@@ -34,6 +50,9 @@ async function loadProfileBadge() {
     // При недоступном сервере профиль открывается с обычным оформлением.
   }
 }
+
+// The server establishes the media session before any track or image requests.
+await loadProfileBadge();
 
 // Переключение вкладок
 const tabs = document.querySelectorAll('.tab');
@@ -604,11 +623,14 @@ let reactions = new Map();
 let pendingFavorites = new Map();
 let importedFavorites = false;
 let syncingFavorites = false;
+let resettingWave = false;
+let waveRevision = 0;
 try {
   const saved = JSON.parse(localStorage.getItem(syncKey));
   reactions = new Map(saved?.reactions ?? JSON.parse(localStorage.getItem(reactionKey) || '[]'));
   pendingFavorites = new Map(saved?.pending ?? []);
   importedFavorites = saved?.imported === true;
+  waveRevision = saved?.revision ?? 0;
 } catch {
   // При недоступном хранилище реакции действуют в текущем сеансе.
 }
@@ -620,23 +642,34 @@ function queueFavoriteChange(id, liked) {
 }
 
 async function syncFavorites() {
-  if (!tg?.initData || syncingFavorites) return;
+  if (!tg?.initData || syncingFavorites || resettingWave) return;
   syncingFavorites = true;
-  const sent = new Map(pendingFavorites);
+  if (!importedFavorites) {
+    for (const [id, track] of reactions) {
+      if (track && !pendingFavorites.has(id)) pendingFavorites.set(id, [Number(track.id), true, 'legacy']);
+    }
+  }
+  const sent = new Map([...pendingFavorites].slice(0, 250));
   let acknowledged = false;
   try {
-    const response = await fetch('/api/wave/favorites', {
+    const response = await fetchWithTimeout('/api/wave/favorites', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         initData: tg.initData,
-        legacy: importedFavorites ? [] : [...reactions.values()].filter(Boolean).map(track => Number(track.id)),
-        changes: [...sent.values()]
+        revision: waveRevision,
+        legacy: [...sent.values()].filter(change => change[2] === 'legacy').map(change => change[0]),
+        changes: [...sent.values()].filter(change => change.length === 2)
       })
     });
     if (!response.ok) return;
     const tracks = await response.json();
-    if (!Array.isArray(tracks)) return;
+    if (!Array.isArray(tracks) || resettingWave) return;
+    const revision = Number(response.headers.get('X-Wave-Revision') ?? waveRevision);
+    if (Number.isSafeInteger(revision) && revision > waveRevision) {
+      applyWaveReset(revision);
+      return;
+    }
 
     for (const [id, change] of sent) {
       if (pendingFavorites.get(id) === change) pendingFavorites.delete(id);
@@ -719,7 +752,8 @@ function saveReactions() {
     localStorage.setItem(syncKey, JSON.stringify({
       reactions: [...reactions],
       pending: [...pendingFavorites],
-      imported: importedFavorites
+      imported: importedFavorites,
+      revision: waveRevision
     }));
   } catch {
     // Оставляем изменения в памяти при заполненном хранилище.
@@ -989,9 +1023,15 @@ function openWaveSetup() {
     button.setAttribute('aria-pressed', String(choices.has(name)));
     button.disabled = submitting || (choices.size >= 8 && !choices.has(name));
     button.onclick = () => {
-      if (choices.has(name)) choices.delete(name);
-      else if (choices.size < 8) choices.add(name);
-      render();
+      if (choices.has(name)) {
+        choices.delete(name);
+        render();
+      } else if (choices.size < 8) {
+        choices.add(name);
+        input.value = '';
+        input.dispatchEvent(new Event('input'));
+        input.focus();
+      }
     };
     return button;
   }
@@ -1054,9 +1094,7 @@ function openWaveSetup() {
     try {
       const query = new URLSearchParams();
       for (const name of choices) query.append('artist', name);
-      const response = await fetch('/api/wave/starter?' + query, {
-        signal: AbortSignal.timeout(10000)
-      });
+      const response = await fetchWithTimeout('/api/wave/starter?' + query);
       if (!response.ok) throw new Error();
       const tracks = await response.json();
       if (!tracks.length) {
@@ -1167,7 +1205,7 @@ document.querySelectorAll('[data-dialog]').forEach((button) => {
   });
 });
 
-document.querySelectorAll('.sheet:not(#wave-setup)').forEach(dialog => {
+document.querySelectorAll('.sheet:not(#wave-setup, #wave-reset)').forEach(dialog => {
   function closeSheet(event) {
     event.preventDefault();
     if (dialog.classList.contains('is-closing')) return;
@@ -1189,6 +1227,77 @@ document.querySelectorAll('.sheet:not(#wave-setup)').forEach(dialog => {
 
   dialog.addEventListener('cancel', closeSheet);
   dialog.querySelector('form[method="dialog"]').addEventListener('submit', closeSheet);
+});
+
+function applyWaveReset(revision) {
+  waveRevision = revision;
+  importedFavorites = true;
+  pendingFavorites.clear();
+  reactions.clear();
+  waveHistory.clear();
+  waveDislikes.clear();
+  startingArtists = null;
+  try {
+    for (const key of [reactionKey, waveTasteKey, waveSetupKey, lastTrackKey, 'loadF.lastTrack']) {
+      localStorage.removeItem(key);
+    }
+    saveReactions();
+    if (JSON.parse(localStorage.getItem(syncKey))?.revision === revision) {
+      location.reload();
+      return;
+    }
+  } catch {
+    // Если хранилище недоступно, сбрасываем текущий сеанс без перезагрузки.
+  }
+
+  clearQueue();
+  previousTracks.length = 0;
+  audio.pause();
+  audio.removeAttribute('src');
+  audio.load();
+  currentTrack = null;
+  updateReactionButtons();
+  renderFavorites();
+  if (waveResetDialog.open) waveResetDialog.close();
+  showScreen(document.querySelector('[data-screen="wave"]'), false);
+  if (!document.getElementById('wave-setup').open) openWaveSetup();
+}
+
+const waveResetDialog = document.getElementById('wave-reset');
+const waveResetCancel = document.getElementById('wave-reset-cancel');
+const waveResetConfirm = document.getElementById('wave-reset-confirm');
+const waveResetError = document.getElementById('wave-reset-error');
+
+waveResetDialog.addEventListener('close', () => { waveResetError.textContent = ''; });
+waveResetDialog.addEventListener('cancel', event => {
+  if (resettingWave) event.preventDefault();
+});
+waveResetCancel.addEventListener('click', () => waveResetDialog.close());
+waveResetConfirm.addEventListener('click', async () => {
+  if (resettingWave) return;
+  resettingWave = true;
+  waveResetConfirm.disabled = waveResetCancel.disabled = true;
+  waveResetError.textContent = 'Удаляю данные…';
+
+  try {
+    let revision = waveRevision;
+    if (tg?.initData) {
+      const response = await fetchWithTimeout('/api/wave/favorites', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ initData: tg.initData, revision, reset: true })
+      });
+      const confirmed = Number(response.headers.get('X-Wave-Revision'));
+      if (!response.ok || !Number.isSafeInteger(confirmed) || confirmed <= revision) throw new Error();
+      revision = confirmed;
+    }
+    applyWaveReset(revision);
+  } catch {
+    waveResetError.textContent = 'Не удалось подтвердить удаление. Попробуй ещё раз.';
+  } finally {
+    resettingWave = false;
+    waveResetConfirm.disabled = waveResetCancel.disabled = false;
+  }
 });
 
 const aboutDialog = document.getElementById('about');
@@ -1290,3 +1399,5 @@ choices.forEach((choice) => {
 tg?.onEvent('themeChanged', applyTheme);
 systemTheme.addEventListener('change', applyTheme);
 applyTheme();
+
+})();

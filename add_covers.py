@@ -12,12 +12,14 @@ import asyncio
 import collections
 import difflib
 import io
+import json
 import logging
 import os
 import re
 import sqlite3
 
 import aiohttp
+from yarl import URL
 from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
 from aiogram.types import BufferedInputFile, InputMediaAudio
@@ -75,9 +77,36 @@ def _loose_match(found_title, found_artist, title, performer):
     return similar and _artist_ok(found_artist, performer, title)
 
 
+async def read_bounded(response, limit):
+    if response.content_length is not None and response.content_length > limit:
+        return b""
+    data = bytearray()
+    async for chunk in response.content.iter_chunked(16 * 1024):
+        if len(data) + len(chunk) > limit:
+            return b""
+        data.extend(chunk)
+    return bytes(data)
+
+
 async def _json(session, url, **params):
-    async with session.get(url, params=params) as r:
-        return await r.json(content_type=None)
+    async with session.get(url, params=params, allow_redirects=False) as response:
+        if response.status != 200:
+            return {}
+        data = await read_bounded(response, 512 * 1024)
+        return json.loads(data) if data else {}
+
+
+def allowed_cover_url(value):
+    try:
+        url = URL(value)
+        host = url.host or ""
+        return (
+            url.scheme == "https" and url.port == 443
+            and url.user is None and url.password is None
+            and (host.endswith(".dzcdn.net") or host.endswith(".mzstatic.com"))
+        )
+    except (TypeError, ValueError):
+        return False
 
 
 async def _dz(session, q, ok):
@@ -177,14 +206,14 @@ async def find_cover(title, performer, strict=False):
     async with aiohttp.ClientSession(timeout=timeout) as session:
         for name, step in (TIERS[:2] if strict else TIERS):
             url = await step(session, title, performer)
-            if not url:
-                log.info("%s: нет", name)
+            if not url or not allowed_cover_url(url):
+                log.info("%s: нет допустимого URL", name)
                 continue
             try:
-                async with session.get(url) as r:
-                    data = await r.read()
+                async with session.get(url, allow_redirects=False) as r:
+                    data = await read_bounded(r, MAX_THUMB) if r.status == 200 else b""
             except Exception as error:
-                log.info("%s: не скачалась картинка (%s)", name, error)
+                log.info("%s: не скачалась картинка (%s)", name, type(error).__name__)
                 continue
             if r.status == 200 and 0 < len(data) <= MAX_THUMB:
                 log.info("%s: нашёл (%d КБ)", name, len(data) // 1024)

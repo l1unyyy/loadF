@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400..900&amp;display=swap">
-<link rel="stylesheet" href="style.css?v=462003185e">
+<link rel="stylesheet" href="style.css?v=26cfd12632">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
@@ -152,7 +152,7 @@
             Управлять подпиской
           </li>
           <li class="profile__support">
-            <a href="https://t.me/rheophore" target="_blank" rel="noopener noreferrer" data-open="telegram">
+            <a href="https://t.me/helploadf_bot" target="_blank" rel="noopener noreferrer" data-open="telegram">
               <svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M4 13v-2a8 8 0 0 1 16 0v5a4 4 0 0 1-4 4h-3"/>
                 <rect x="3" y="10" width="4" height="7" rx="2"/>
@@ -161,13 +161,19 @@
               Написать в поддержку
             </a>
           </li>
-          <li>
-            <svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13M10 10v7m4-7v7"/>
-            </svg>
-            Удалить данные о волне
+          <li class="profile__reset">
+            <button type="button" class="profile__reset-action" data-dialog="wave-reset">
+              <svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13M10 10v7m4-7v7"/>
+              </svg>
+              Удалить данные о волне
+            </button>
           </li>
         </ul>
+        <footer class="profile__legal">
+          <a href="terms.html">Условия пользования</a>
+          <a href="mailto:dmca@telegram.org" aria-label="DMCA Telegram: dmca@telegram.org">dmca@telegram.org</a>
+        </footer>
       </section>
 
     </main>
@@ -188,6 +194,20 @@
     </nav>
 
   </div>
+
+  <dialog class="sheet" id="wave-reset" aria-labelledby="wave-reset-title" aria-describedby="wave-reset-description">
+    <div class="sheet__header">
+      <h2 id="wave-reset-title">Точно сбросить «Мою волну»?</h2>
+    </div>
+    <div class="sheet__body">
+      <p id="wave-reset-description">Избранное, выбор исполнителей и история, по которой волна училась, будут удалены.</p>
+      <p id="wave-reset-error" role="status"></p>
+    </div>
+    <div class="wave-setup__actions wave-reset__actions">
+      <button type="button" class="about__action" id="wave-reset-cancel" autofocus>Нет, отмена</button>
+      <button type="button" class="about__action wave-reset__confirm" id="wave-reset-confirm">Да, удалить</button>
+    </div>
+  </dialog>
 
   <dialog class="sheet" id="wave-setup" aria-labelledby="wave-setup-title">
     <div class="sheet__header">
@@ -284,6 +304,6 @@
       <p class="about__thanks">Спасибо, что вы здесь 💜</p>
     </div>
   </dialog>
-<script src="script.js?v=22737562c4"></script>
+<script src="script.js?v=2c5c7a72e1"></script>
 </body>
 </html>

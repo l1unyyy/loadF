@@ -22,6 +22,10 @@ CREATE TABLE IF NOT EXISTS miniapp_users(
     telegram_id INTEGER PRIMARY KEY,
     registered_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS miniapp_wave_reset(
+    telegram_id INTEGER PRIMARY KEY REFERENCES miniapp_users(telegram_id),
+    revision INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS miniapp_favorites(
     telegram_id INTEGER NOT NULL REFERENCES miniapp_users(telegram_id),
     track_id INTEGER NOT NULL REFERENCES tracks(id),
@@ -228,13 +232,20 @@ def wave_queue(after, excluded, shuffled, limit):
     return con.execute(sql + " LIMIT ?", (*params, limit)).fetchall()
 
 def wave_artists(query):
-    return [row[0] for row in con.execute(
-        f"""SELECT DISTINCT t.performer FROM tracks t WHERE {AVAILABLE}
+    folded = query.strip().casefold()
+    if not folded:
+        return []
+    matches = con.execute(
+        f"""SELECT DISTINCT t.performer, casefold(trim(t.performer)) AS name
+            FROM tracks t WHERE {AVAILABLE}
             AND length(t.performer) BETWEEN 1 AND 120
-            AND instr(casefold(t.performer), ?) > 0
-            ORDER BY instr(casefold(t.performer), ?), t.performer LIMIT 12""",
-        (query.casefold(), query.casefold()),
-    )]
+            AND instr(name, ?) > 0
+            ORDER BY name <> ?, instr(name, ?), t.performer LIMIT 12""",
+        (folded, folded, folded),
+    ).fetchall()
+    if matches and matches[0][1] == folded:
+        return [matches[0][0]]
+    return [performer for performer, _ in matches]
 
 
 def wave_starter(performers):
@@ -266,27 +277,41 @@ def wave_candidates(excluded, performers, limit):
     return preferred + wave_queue(0, blocked, True, limit - len(preferred))
 
 
-def sync_miniapp_favorites(telegram_id, legacy_ids, changes):
+def sync_miniapp_favorites(telegram_id, legacy_ids, changes, revision=0, reset=False):
     with con:
         con.execute("INSERT OR IGNORE INTO miniapp_users(telegram_id) VALUES (?)", (telegram_id,))
-        # Keep removed rows so a later import from another device cannot restore them.
-        con.executemany(
-            """INSERT OR IGNORE INTO miniapp_favorites(telegram_id, track_id, liked)
-               SELECT ?, id, 1 FROM tracks WHERE id = ?""",
-            ((telegram_id, track_id) for track_id in legacy_ids),
-        )
-        con.executemany(
-            """INSERT INTO miniapp_favorites(telegram_id, liked, track_id)
-               SELECT ?, ?, id FROM tracks WHERE id = ?
-               ON CONFLICT(telegram_id, track_id) DO UPDATE SET
-                 liked = excluded.liked, updated_at = excluded.updated_at
-               WHERE miniapp_favorites.liked <> excluded.liked""",
-            ((telegram_id, liked, track_id) for track_id, liked in changes),
-        )
-        return con.execute(
+        row = con.execute(
+            "SELECT revision FROM miniapp_wave_reset WHERE telegram_id = ?", (telegram_id,)
+        ).fetchone()
+        current_revision = row[0] if row else 0
+        if reset and revision == current_revision:
+            current_revision += 1
+            con.execute(
+                """INSERT INTO miniapp_wave_reset VALUES (?, ?)
+                   ON CONFLICT(telegram_id) DO UPDATE SET revision = excluded.revision""",
+                (telegram_id, current_revision),
+            )
+            con.execute("DELETE FROM miniapp_favorites WHERE telegram_id = ?", (telegram_id,))
+        elif not reset and revision == current_revision:
+            # Keep removed rows so a later import from another device cannot restore them.
+            con.executemany(
+                """INSERT OR IGNORE INTO miniapp_favorites(telegram_id, track_id, liked)
+                   SELECT ?, id, 1 FROM tracks WHERE id = ?""",
+                ((telegram_id, track_id) for track_id in legacy_ids),
+            )
+            con.executemany(
+                """INSERT INTO miniapp_favorites(telegram_id, liked, track_id)
+                   SELECT ?, ?, id FROM tracks WHERE id = ?
+                   ON CONFLICT(telegram_id, track_id) DO UPDATE SET
+                     liked = excluded.liked, updated_at = excluded.updated_at
+                   WHERE miniapp_favorites.liked <> excluded.liked""",
+                ((telegram_id, liked, track_id) for track_id, liked in changes),
+            )
+        rows = con.execute(
             """SELECT t.id, t.title, t.performer
                FROM miniapp_favorites AS f JOIN tracks AS t ON t.id = f.track_id
                WHERE f.telegram_id = ? AND f.liked = 1
                ORDER BY f.updated_at, t.id""",
             (telegram_id,),
         ).fetchall()
+        return rows, current_revision

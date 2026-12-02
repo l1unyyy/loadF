@@ -4,13 +4,13 @@ import os
 import shutil
 import tempfile
 import mimetypes
+from io import BufferedWriter
 from contextlib import asynccontextmanager
 from pathlib import Path
 from time import monotonic, time
 
 from aiohttp import web
 from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
-from aiogram.utils.web_app import safe_parse_webapp_init_data
 from aiogram.types import BufferedInputFile, FSInputFile
 
 import downloader
@@ -18,10 +18,27 @@ import tracks_db as db
 from add_covers import DEFAULT_COVER, HAS, LOCAL, find_cover
 from config import ADMIN_ID, AUDIO_BASE_URL, AUDIO_PORT, CHANNEL_ID
 
-log = logging.getLogger(__name__)
+from media_access import (
+    LAUNCH_MAX_AGE, SESSION_COOKIE, invalid_audio, session_user, sign_access,
+    valid_access, verified_launch,
+)
+
 log = logging.getLogger(__name__)
 FILE_TTL = 180
 MAX_PENDING = 4
+MAX_MEDIA_BYTES = 24 * 1024**2
+MAX_CACHE_BYTES = 512 * 1024**2
+MAX_CACHE_FILES = 256
+MAX_FAVORITES_BATCH = 250
+MAX_LEGACY_FAVORITES = 5000
+
+
+class LimitedMediaWriter(BufferedWriter):
+    def write(self, data):
+        if self.tell() + len(data) > MAX_MEDIA_BYTES:
+            raise OSError("Telegram media exceeds the download limit")
+        return super().write(data)
+
 WAVE_PREFETCH_LIMIT = 20
 COVER_TIMEOUT = 8      # сколько максимум ждём поиск обложки, потом ставим локальную
 
@@ -31,10 +48,48 @@ class AudioServer:
         self.bot = bot
         self.pending = {}
         self.cover_slots = asyncio.Semaphore(2)
+        self.cover_waiting = 0
         self.files = {}
+        self.cache_bytes = 0
+        self.request_windows = {}
         self.uploads = {}
         # Один yt-dlp/FFmpeg за раз для VPS с 1 ГБ RAM.
         self.download_slot = asyncio.Semaphore(1)
+
+    def allow_request(self, scope, limit):
+        minute = int(monotonic() // 60)
+        if self.request_windows.get("minute") != minute:
+            self.request_windows = {"minute": minute}
+        count = self.request_windows.get(scope, 0)
+        if count >= limit:
+            raise web.HTTPTooManyRequests(headers={"Retry-After": "60"})
+        self.request_windows[scope] = count + 1
+
+    def evict_expired_files(self):
+        now = monotonic()
+        for key, (_, directory, expiry, size) in list(self.files.items()):
+            if expiry <= now and key not in self.uploads:
+                self.files.pop(key)
+                self.cache_bytes -= size
+                shutil.rmtree(directory, ignore_errors=True)
+
+    def cache_file(self, key, path, directory):
+        self.evict_expired_files()
+        size = path.stat().st_size
+        if (
+            size > MAX_MEDIA_BYTES or len(self.files) >= MAX_CACHE_FILES
+            or self.cache_bytes + size > MAX_CACHE_BYTES
+        ):
+            raise web.HTTPServiceUnavailable(headers={"Retry-After": "30"})
+        self.files[key] = (path, directory, monotonic() + FILE_TTL, size)
+        self.cache_bytes += size
+
+    @staticmethod
+    def media_response(path, content_type):
+        return web.FileResponse(path, headers={
+            "Content-Type": content_type,
+            "Cache-Control": "private, no-store",
+        })
 
     async def prepare(self, uid, candidate):
         title, performer, url, source = candidate
@@ -46,7 +101,11 @@ class AudioServer:
         log.info("MP3 %s готов: очередь %.2f с, скачивание и подготовка %.2f с",
                  uid, started_at - queued_at, ready_at - started_at)
         path = Path(filename)
-        self.files[uid] = (path, directory, ready_at + FILE_TTL)
+        try:
+            self.cache_file(uid, path, directory)
+        except (OSError, web.HTTPException):
+            shutil.rmtree(directory, ignore_errors=True)
+            raise
         if not db.find(uid, title, performer):
             # Отдача MP3 может начаться, пока отдельная задача загружает его в канал.
             self.uploads[uid] = asyncio.create_task(self.publish(uid, path, candidate))
@@ -92,9 +151,16 @@ class AudioServer:
                 return f.read(), LOCAL
         return None, 0
 
+    @staticmethod
+    def observe_download(task):
+        if not task.cancelled():
+            task.exception()
+
     async def prepare_track(self, uid, candidate):
         try:
             return await self.prepare(uid, candidate)
+        except web.HTTPException:
+            raise
         except Exception:
             log.exception("Не удалось подготовить трек %s", uid)
             return None
@@ -103,14 +169,19 @@ class AudioServer:
 
     async def audio(self, request):
         uid = request.match_info["uid"]
+        if not valid_access(
+            self.bot.token, "inline", uid, request.query.get("exp", ""),
+            request.query.get("sig", ""),
+        ):
+            raise web.HTTPUnauthorized()
         candidate = db.get_candidate(uid)
         if candidate is None:
             raise web.HTTPNotFound()
 
         cached = self.files.get(uid)
         if cached:
-            path, directory, _ = cached
-            self.files[uid] = (path, directory, monotonic() + FILE_TTL)
+            path, directory, _, size = cached
+            self.files[uid] = (path, directory, monotonic() + FILE_TTL, size)
         else:
             task = self.pending.get(uid)
             if task is None:
@@ -118,22 +189,33 @@ class AudioServer:
                     raise web.HTTPServiceUnavailable(headers={"Retry-After": "5"})
                 task = asyncio.create_task(self.prepare_track(uid, candidate))
                 self.pending[uid] = task
+                task.add_done_callback(self.observe_download)
             # Повторные HEAD/GET используют одну подготовку, даже если клиент отключился.
             path = await asyncio.shield(task)
             if path is None:
                 raise web.HTTPBadGateway()
 
-        return web.FileResponse(path, headers={"Content-Type": "audio/mpeg"})
+        return self.media_response(path, "audio/mpeg")
 
     async def profile(self, request):
-        # Роль определяется только по подписанным данным запуска Telegram.
-        try:
-            launch = safe_parse_webapp_init_data(self.bot.token, await request.text())
-            age = time() - launch.auth_date.timestamp()
-            owner = bool(launch.user and launch.user.id == ADMIN_ID and -60 <= age < 86400)
-        except (ValueError, KeyError):
-            owner = False
-        return web.json_response({"owner": owner}, headers={"Cache-Control": "no-store"})
+        launch = verified_launch(self.bot.token, await request.text())
+        if not launch:
+            raise web.HTTPUnauthorized(text="Откройте loadF через Telegram заново")
+        user = str(launch.user.id)
+        expires = int(launch.auth_date.timestamp()) + LAUNCH_MAX_AGE
+        signature = sign_access(self.bot.token, "miniapp", user, expires)
+        response = web.json_response({"owner": launch.user.id == ADMIN_ID})
+        response.set_cookie(
+            SESSION_COOKIE, f"{user}.{expires}.{signature}",
+            max_age=max(0, expires - int(time())), secure=True, httponly=True,
+            samesite="None", path="/",
+        )
+        # Telegram Web embeds the Mini App. Partition its cookie by the hosting site.
+        # aiohttp 3.x can emit Max-Age and SameSite on Python versions whose cookie
+        # implementation does not yet know the Partitioned attribute.
+        cookie = response.cookies.pop(SESSION_COOKIE)
+        response.headers.add("Set-Cookie", cookie.OutputString() + "; Partitioned")
+        return response
 
     async def wave_favorites(self, request):
         try:
@@ -146,13 +228,14 @@ class AudioServer:
         except ValueError:
             raise web.HTTPBadRequest(text="Некорректный запрос")
 
-        try:
-            launch = safe_parse_webapp_init_data(self.bot.token, init_data)
-            age = time() - launch.auth_date.timestamp()
-            if not launch.user or not -60 <= age < 86400:
-                raise ValueError
-        except (ValueError, KeyError):
+        launch = verified_launch(self.bot.token, init_data)
+        if not launch:
             raise web.HTTPUnauthorized(text="Откройте loadF через Telegram заново")
+
+        revision = payload.get("revision", 0)
+        reset = payload.get("reset", False)
+        if type(revision) is not int or not 0 <= revision < 2**53 - 1 or type(reset) is not bool:
+            raise web.HTTPBadRequest(text="Некорректная версия данных волны")
 
         legacy = payload.get("legacy", [])
         changes = payload.get("changes", [])
@@ -160,8 +243,9 @@ class AudioServer:
             return type(value) is int and 0 < value <= 2**53 - 1
 
         if (
-            not isinstance(legacy, list) or not all(map(valid_id, legacy))
-            or not isinstance(changes, list)
+            not isinstance(legacy, list) or len(legacy) > MAX_LEGACY_FAVORITES
+            or not all(map(valid_id, legacy))
+            or not isinstance(changes, list) or len(changes) > MAX_FAVORITES_BATCH
             or not all(
                 isinstance(change, list) and len(change) == 2
                 and valid_id(change[0]) and type(change[1]) is bool
@@ -170,9 +254,10 @@ class AudioServer:
         ):
             raise web.HTTPBadRequest(text="Некорректный список треков")
 
-        rows = db.sync_miniapp_favorites(launch.user.id, legacy, changes)
+        rows, revision = db.sync_miniapp_favorites(launch.user.id, legacy, changes, revision, reset)
         return web.json_response(
-            [self.track_info(row) for row in rows], headers={"Cache-Control": "no-store"}
+            [self.track_info(row) for row in rows],
+            headers={"Cache-Control": "no-store", "X-Wave-Revision": str(revision)},
         )
 
     async def wave_next(self, request):
@@ -259,16 +344,17 @@ class AudioServer:
             raise web.HTTPNotFound(headers={"Cache-Control": "no-store"})
         key = ("cover", track_id, row[0])
         if key in self.files or key in self.pending:
-            response = await self.catalog_file(key, row[0])
-        else:
-            try:
-                await asyncio.wait_for(self.cover_slots.acquire(), timeout=12)
-            except asyncio.TimeoutError:
-                raise web.HTTPServiceUnavailable(headers={"Retry-After": "2"})
-            response = await self.catalog_file(key, row[0], reserved_cover_slot=True)
-        response.content_type = "image/jpeg"
-        response.headers["Cache-Control"] = "private, max-age=3600"
-        return response
+            return await self.catalog_file(key, row[0])
+        if self.cover_waiting >= 24:
+            raise web.HTTPServiceUnavailable(headers={"Retry-After": "2"})
+        self.cover_waiting += 1
+        try:
+            await asyncio.wait_for(self.cover_slots.acquire(), timeout=12)
+        except asyncio.TimeoutError:
+            raise web.HTTPServiceUnavailable(headers={"Retry-After": "2"})
+        finally:
+            self.cover_waiting -= 1
+        return await self.catalog_file(key, row[0], reserved_cover_slot=True)
 
     async def download_catalog_file(self, key, file_id):
         directory = tempfile.mkdtemp(prefix="loadf_wave_")
@@ -276,13 +362,23 @@ class AudioServer:
             info = await self.bot.get_file(file_id)
             if not info.file_path:
                 raise web.HTTPNotFound(text="У трека нет доступного файла")
-            path = Path(directory) / ("audio" + Path(info.file_path).suffix)
-            await self.bot.download_file(info.file_path, destination=path)
-            self.files[key] = (path, directory, monotonic() + FILE_TTL)
+            suffix = Path(info.file_path).suffix.lower()
+            if key[0] == "cover":
+                suffix = ".jpg"
+            elif suffix not in {".mp3", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".flac", ".mp4"}:
+                suffix = ".mp3"
+            path = Path(directory) / ("audio" + suffix)
+            if (info.file_size or 0) > MAX_MEDIA_BYTES:
+                raise web.HTTPRequestEntityTooLarge(max_size=MAX_MEDIA_BYTES, actual_size=info.file_size)
+            with LimitedMediaWriter(path.open("wb", buffering=0)) as output:
+                await self.bot.download_file(info.file_path, destination=output, seek=False)
+            self.cache_file(key, path, directory)
             return path
         except TelegramRetryAfter as error:
             raise web.HTTPServiceUnavailable(headers={"Retry-After": str(error.retry_after)})
-        except TelegramBadRequest:
+        except TelegramBadRequest as error:
+            if key[0] == "catalog" and invalid_audio(error):
+                db.mark_unavailable(key[1], file_id)
             raise web.HTTPNotFound(text="Этот файл недоступен для загрузки через Telegram")
         except Exception as error:
             if isinstance(error, web.HTTPException):
@@ -307,8 +403,8 @@ class AudioServer:
         if cached:
             if reserved_cover_slot:
                 self.cover_slots.release()
-            path, directory, _ = cached
-            self.files[key] = (path, directory, monotonic() + FILE_TTL)
+            path, directory, _, size = cached
+            self.files[key] = (path, directory, monotonic() + FILE_TTL, size)
         else:
             task = self.pending.get(key)
             if task is None:
@@ -316,38 +412,57 @@ class AudioServer:
                     raise web.HTTPServiceUnavailable(headers={"Retry-After": "5"})
                 task = asyncio.create_task(self.download_catalog_file(key, file_id))
                 self.pending[key] = task
+                task.add_done_callback(self.observe_download)
                 if reserved_cover_slot:
                     task.add_done_callback(lambda _: self.cover_slots.release())
             elif reserved_cover_slot:
                 self.cover_slots.release()
             path = await asyncio.shield(task)
-        mime_type = mimetypes.guess_type(str(path))[0] or "application/octet-stream"
-        return web.FileResponse(path, headers={"Content-Type": mime_type})
+        mime_type = "image/jpeg" if key[0] == "cover" else (
+            mimetypes.guess_type(str(path))[0] or "application/octet-stream"
+        )
+        response = self.media_response(path, mime_type)
+        if key[0] == "cover":
+            response.headers["Cache-Control"] = "private, max-age=300"
+            response.headers["Vary"] = "Cookie"
+        return response
 
     async def cleanup(self):
         while True:
             await asyncio.sleep(30)
-            now = monotonic()
-            for uid, (_, directory, expiry) in list(self.files.items()):
-                if expiry <= now and uid not in self.uploads:
-                    self.files.pop(uid)
-                    shutil.rmtree(directory, ignore_errors=True)
+            self.evict_expired_files()
 
     async def close(self):
         await asyncio.gather(*self.pending.values(), return_exceptions=True)
         await asyncio.gather(*self.uploads.values(), return_exceptions=True)
-        for _, directory, _ in self.files.values():
+        for _, directory, _, _ in self.files.values():
             shutil.rmtree(directory, ignore_errors=True)
 
 
-@asynccontextmanager
-async def serve_audio(bot):
-    if not AUDIO_BASE_URL:
-        yield
-        return
+def build_audio_app(service):
+    @web.middleware
+    async def access(request, handler):
+        try:
+            service.allow_request("global", 1800)
+            if request.path.startswith("/api/wave/") and request.path != "/api/wave/favorites":
+                user = session_user(service.bot.token, request.cookies.get(SESSION_COOKIE, ""))
+                if not user or request.headers.get("Sec-Fetch-Site") == "cross-site":
+                    raise web.HTTPUnauthorized(text="Откройте loadF через Telegram заново")
+                service.allow_request(("miniapp", user), 360)
+            elif request.path in {"/api/profile", "/api/wave/favorites"}:
+                service.allow_request("session-endpoints", 600)
+            elif request.path.startswith("/tracks/"):
+                service.allow_request("inline-audio", 240)
+            response = await handler(request)
+        except web.HTTPException as error:
+            response = error
+        response.headers.setdefault("Cache-Control", "private, no-store")
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        if request.path.startswith("/api/wave/"):
+            response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+        return response
 
-    service = AudioServer(bot)
-    app = web.Application()
+    app = web.Application(client_max_size=128 * 1024, middlewares=[access])
     app.router.add_get("/tracks/{uid}.mp3", service.audio)
     app.router.add_post("/api/profile", service.profile)
     app.router.add_post("/api/wave/favorites", service.wave_favorites)
@@ -358,7 +473,17 @@ async def serve_audio(bot):
     app.router.add_get("/api/wave/starter", service.wave_starter)
     app.router.add_get("/api/wave/queue", service.wave_queue)
     app.router.add_get(r"/api/wave/cover/{track_id:[0-9]{1,18}}", service.wave_cover)
-    runner = web.AppRunner(app)
+    return app
+
+
+@asynccontextmanager
+async def serve_audio(bot):
+    if not AUDIO_BASE_URL:
+        yield
+        return
+
+    service = AudioServer(bot)
+    runner = web.AppRunner(build_audio_app(service), access_log=None)
     await runner.setup()
     cleanup = asyncio.create_task(service.cleanup())
     try:

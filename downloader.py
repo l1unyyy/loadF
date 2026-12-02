@@ -54,7 +54,7 @@ def download(url):
         opts = {
             "quiet": True, "no_warnings": True, "noplaylist": True, "socket_timeout": 20,
             "format": audio_format,
-            "retries": 2, "fragment_retries": 2,
+            "retries": 2, "fragment_retries": 2, "max_filesize": 24 * 1024**2,
             "outtmpl": os.path.join(tmp, "%(id)s.%(ext)s"),
             "postprocessors": [{"key": "FFmpegExtractAudio",
                                 "preferredcodec": "mp3", "preferredquality": "192"}],
