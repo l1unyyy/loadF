@@ -130,8 +130,8 @@ function registerMediaActions() {
       clearQueue();
       useTrack(previous, null, !audio.paused, false);
     },
-    seekbackward: ({ seekOffset = 10 }) => seekTo(audio.currentTime - seekOffset),
-    seekforward: ({ seekOffset = 10 }) => seekTo(audio.currentTime + seekOffset),
+    seekbackward: null,
+    seekforward: null,
     seekto: ({ seekTime }) => seekTo(seekTime)
   };
 
@@ -410,6 +410,8 @@ play.addEventListener('click', () => {
   else audio.pause();
 });
 audio.addEventListener('playing', () => {
+  // WebKit can restore its default commands when audio becomes active.
+  registerMediaActions();
   showPlayback(true, 'Играет');
   startDownloads();
   fillQueue();
