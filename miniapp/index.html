@@ -4,7 +4,10 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Моя волна</title>
-<link rel="stylesheet" href="style.css?v=7b03ca7ec9">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400..900&amp;display=swap">
+<link rel="stylesheet" href="style.css?v=dff0e84b90">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
@@ -12,7 +15,7 @@
 
     <header class="topbar">
       <button class="icon-btn" aria-label="Инфо" aria-haspopup="dialog" data-dialog="about">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
       </button>
       <form class="track-search" id="track-search" role="search">
         <div class="track-search__field">
@@ -22,6 +25,7 @@
           </svg>
           <input id="search-query" type="search" aria-label="Поиск музыки" maxlength="120"
                  autocomplete="off" enterkeyhint="search">
+          <button type="button" class="search-clear" id="search-clear" aria-label="Очистить поиск">×</button>
         </div>
         <div class="track-search__panel" id="search-results" hidden>
           <p id="search-status" role="status"></p>
@@ -29,7 +33,7 @@
         </div>
       </form>
       <button class="icon-btn" aria-label="Настройки" aria-haspopup="dialog" data-dialog="settings">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="12" cy="12" r="3"/>
           <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h0a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v0a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>
         </svg>
@@ -43,16 +47,24 @@
       </section>
 
       <section class="screen active" id="wave">
-        <div class="scene">
-          <div class="scene__sky" aria-hidden="true">
-            <div class="scene__halo"></div>
-            <div class="scene__sun"></div>
-            <div class="scene__water"></div>
-            <div class="scene__reflection"></div>
+        <div class="scene" id="wave-scene" data-variant="rainbow">
+          <div class="scene__veil" aria-hidden="true">
+            <div class="scene__spot"></div>
+            <div class="scene__spot"></div>
+            <div class="scene__spot"></div>
+            <div class="scene__spot"></div>
+            <div class="scene__spot"></div>
           </div>
           <div class="scene__content">
             <h1 class="title">Моя волна</h1>
+            <span class="scene__clock" id="scene-clock" aria-hidden="true">0:00</span>
+            <div class="scene__track">
+              <p class="scene__track-label" id="scene-track-label" hidden>Сейчас играет</p>
+              <p id="scene-song">Включи «Мою волну»</p>
+              <p id="scene-artist"></p>
+            </div>
           </div>
+          <button type="button" class="scene__toggle" id="scene-play" aria-label="Воспроизвести"></button>
         </div>
 
         <section class="player" aria-label="Музыкальный плеер">
@@ -71,8 +83,10 @@
             </button>
           </div>
           <div class="timeline">
-            <input id="seek" type="range" min="0" max="1" value="0" step="0.1"
-                   aria-label="Позиция в треке" disabled>
+            <div class="seek-track">
+              <input id="seek" type="range" min="0" max="1" value="0" step="0.1"
+                     aria-label="Позиция в треке" disabled>
+            </div>
             <div class="timeline__times">
               <span id="elapsed">0:00</span>
               <span id="duration" aria-label="Длительность">–:––</span>
@@ -81,6 +95,9 @@
           <div class="player__actions">
             <button id="shuffle" aria-label="Перемешать очередь" title="Перемешать" aria-pressed="false">
               <svg viewBox="0 0 24 24"><path d="M3 6h2c5 0 8 12 13 12h3m-3-3 3 3-3 3M3 18h2c2 0 4-2 5-4m4-5c1-2 3-3 5-3h2m-3-3 3 3-3 3"/></svg>
+            </button>
+            <button type="button" id="previous" aria-label="Предыдущий трек" title="Предыдущий трек" disabled>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="m19 5-10 7 10 7z"/><path d="M5 5v14"/></svg>
             </button>
             <button id="repeat" aria-label="Повторять трек" title="Повторять трек" aria-pressed="false">
               <svg viewBox="0 0 24 24"><path d="M3 11V9a3 3 0 0 1 3-3h14m-3-3 3 3-3 3m4 4v2a3 3 0 0 1-3 3H4m3-3-3 3 3 3"/></svg>
@@ -102,7 +119,7 @@
       <section class="screen profile" id="profile" aria-labelledby="profile-title">
         <h1 id="profile-title">Профиль</h1>
         <div class="profile__identity">
-          <div class="avatar" id="avatar">Г</div>
+          <div class="profile__portrait"><div class="avatar" id="avatar">Г</div></div>
           <div class="profile__byline">
             <p class="name" id="name">Гость</p>
             <span class="owner-badge" id="owner-badge" hidden>
@@ -140,17 +157,17 @@
 
     </main>
 
-    <nav class="tabbar">
+    <nav class="tabbar" aria-label="Разделы приложения">
       <button class="tab" data-screen="favorites">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.600-7 10-7 10z"/></svg>
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.600-7 10-7 10z"/></svg>
         <span>Избранное</span>
       </button>
       <button class="tab active" data-screen="wave">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12c2.500 0 2.500-6 5-6s2.500 12 5 12 2.500-12 5-12 2.500 6 5 6"/></svg>
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12c2.500 0 2.500-6 5-6s2.500 12 5 12 2.500-12 5-12 2.500 6 5 6"/></svg>
         <span>Моя волна</span>
       </button>
       <button class="tab" data-screen="profile">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.400 3.600-7 8-7s8 2.600 8 7"/></svg>
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.400 3.600-7 8-7s8 2.600 8 7"/></svg>
         <span>Профиль</span>
       </button>
     </nav>
@@ -175,11 +192,24 @@
     </div>
     <div class="sheet__body">
       <label class="theme-label" for="theme">Тема оформления</label>
-      <input id="theme" type="range" min="0" max="2" step="1" value="1" aria-valuetext="Как в Telegram">
+      <div class="theme-range">
+        <input id="theme" type="range" min="0" max="2" step="1" value="1" aria-valuetext="Как в Telegram">
+        <span class="theme-range__thumb" aria-hidden="true"></span>
+      </div>
       <div class="theme-options">
         <button type="button" data-theme-index="0">Светлая</button>
         <button type="button" data-theme-index="1">Как в Telegram</button>
         <button type="button" data-theme-index="2">Тёмная</button>
+      </div>
+      <!-- TEMP: переключатель для сравнения вариантов карточки. -->
+      <div class="scene-setting">
+        <label class="theme-label" for="scene-variant">Вариант карточки</label>
+        <select id="scene-variant">
+          <option value="rainbow" selected>Радуга</option>
+          <option value="sunset">Закат</option>
+          <option value="ocean">Океан</option>
+          <option value="mint">Мята</option>
+        </select>
       </div>
     </div>
   </dialog>
@@ -187,17 +217,40 @@
   <dialog class="sheet" id="about" aria-labelledby="about-title">
     <div class="sheet__header">
       <h2 id="about-title">О проекте</h2>
-      <form method="dialog"><button class="close" aria-label="Закрыть информацию о проекте">×</button></form>
+      <form method="dialog">
+        <button class="close" aria-label="Закрыть информацию о проекте"><span aria-hidden="true">×</span></button>
+      </form>
     </div>
-    <article class="sheet__body about">
-      <p>Привет! Я начинающий разработчик, автор проекта <a href="https://t.me/rheophore" target="_blank" rel="noopener noreferrer">@rheophore</a>.</p>
+    <div class="sheet__body about">
+      <div class="about__author">
+        <span class="about__avatar" aria-hidden="true">R</span>
+        <div>
+          <strong translate="no">@rheophore</strong>
+          <p>Автор проекта</p>
+        </div>
+      </div>
 
-      <p>Я только учусь программировать, и этот проект для меня первый серьёзный шаг. Каждая оценка, звезда и отзыв помогают мне двигаться дальше и делать его лучше.</p>
-      <p>Если проект понравился, поддержите его: зайдите ко мне на GitHub и поставьте звезду ⭐</p>
-      <p><a href="https://github.com/l1unyyy" target="_blank" rel="noopener noreferrer">https://github.com/l1unyyy</a></p>
-      <p>Спасибо, что вы здесь 💜</p>
-    </article>
+      <div class="about__copy">
+        <p>Привет! Я начинающий разработчик. loadF — мой первый серьёзный проект, в котором я объединяю музыку и Telegram.</p>
+        <p>Каждая оценка, звезда и отзыв помогают мне учиться и делать loadF лучше.</p>
+      </div>
+
+      <div class="about__actions">
+        <a class="about__action about__action--primary" href="https://github.com/l1unyyy/loadF" target="_blank" rel="noopener noreferrer" data-open="web">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
+            <path d="m12 3 2.8 5.7 6.3.9-4.6 4.5 1.1 6.3-5.6-3-5.6 3 1.1-6.3-4.6-4.5 6.3-.9Z"/>
+          </svg>
+          Поставить звезду на GitHub
+        </a>
+        <a class="about__action" href="https://t.me/rheophore" target="_blank" rel="noopener noreferrer" data-open="telegram">
+          Написать автору
+        </a>
+      </div>
+
+      <p class="about__thanks">Спасибо, что вы здесь 💜</p>
+    </div>
   </dialog>
-<script src="script.js?v=94406dc3a4"></script>
+<script src="script.js?v=b1e06ae1e4"></script>
 </body>
 </html>

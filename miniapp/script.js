@@ -34,11 +34,46 @@ async function loadProfileBadge() {
 const tabs = document.querySelectorAll('.tab');
 const screens = document.querySelectorAll('.screen');
 
-tabs.forEach((tab) => {
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let lastHaptic = -Infinity;
+
+function haptic(method, value) {
+  const feedback = tg?.HapticFeedback;
+  const now = performance.now();
+  if (typeof feedback?.[method] !== 'function' || now - lastHaptic < 50) return;
+  lastHaptic = now;
+  try {
+    if (value === undefined) feedback[method]();
+    else feedback[method](value);
+  } catch {
+    // Тактильный отклик зависит от клиента Telegram.
+  }
+}
+
+const scrollArea = document.querySelector('.main');
+const scrollPositions = new Map();
+let activeTab = document.querySelector('.tab.active');
+
+function showScreen(tab, animate = true) {
+  if (tab === activeTab) return;
+
+  scrollPositions.set(activeTab.dataset.screen, scrollArea.scrollTop);
+  activeTab = tab;
+  tabs.forEach(item => item.classList.toggle('active', item === tab));
+  screens.forEach(screen => {
+    const active = screen.id === tab.dataset.screen;
+    screen.classList.toggle('active', active);
+    screen.classList.toggle('is-entering', active && animate);
+  });
+  scrollArea.scrollTop = scrollPositions.get(tab.dataset.screen) ?? 0;
+  if (tab.dataset.screen === 'profile') loadProfileBadge();
+}
+
+tabs.forEach(tab => {
   tab.addEventListener('click', () => {
-    if (tab.dataset.screen === 'profile') loadProfileBadge();
-    tabs.forEach((t) => t.classList.toggle('active', t === tab));
-    screens.forEach((s) => s.classList.toggle('active', s.id === tab.dataset.screen));
+    if (tab === activeTab) return;
+    showScreen(tab);
+    haptic('selectionChanged');
   });
 });
 
@@ -57,6 +92,7 @@ const elapsed = document.getElementById('elapsed');
 const durationLabel = document.getElementById('duration');
 const app = document.querySelector('.app');
 const skip = document.getElementById('next');
+const previous = document.getElementById('previous');
 let currentTrack = null;
 let loading = false;
 
@@ -70,6 +106,95 @@ let playingUrl = null;
 const coverImage = document.getElementById('track-cover');
 coverImage.onload = () => { coverImage.hidden = false; };
 coverImage.onerror = () => { coverImage.hidden = true; };
+
+const scene = document.getElementById('wave-scene');
+const scenePlay = document.getElementById('scene-play');
+const sceneSong = document.getElementById('scene-song');
+const sceneArtist = document.getElementById('scene-artist');
+const sceneClock = document.getElementById('scene-clock');
+const sceneTrackLabel = document.getElementById('scene-track-label');
+const sceneSpots = [...scene.querySelectorAll('.scene__spot')];
+const connection = navigator.connection;
+const limitedHardware = navigator.deviceMemory <= 2 || navigator.hardwareConcurrency <= 4;
+
+function updateSceneEconomy() {
+  scene.classList.toggle('is-economical', limitedHardware || Boolean(connection?.saveData));
+}
+
+updateSceneEconomy();
+
+let sceneMotionFrame;
+const idleSceneSpeed = 2;
+let sceneSpeed = idleSceneSpeed;
+
+// TEMP: сохранение палитры карточки.
+const sceneVariant = document.getElementById('scene-variant');
+const sceneStorageKey = 'moya-volna.scene-variant';
+
+function setSceneVariant(value) {
+  if (![...sceneVariant.options].some(option => option.value === value)) return;
+  scene.dataset.variant = value;
+  sceneVariant.value = value;
+}
+
+try {
+  const saved = localStorage.getItem(sceneStorageKey);
+  const previousPalettes = {
+    ember: 'sunset', lime: 'mint', green: 'mint', cyan: 'ocean', rose: 'rainbow', blue: 'ocean'
+  };
+  setSceneVariant(previousPalettes[saved] ?? saved);
+} catch {
+  // При недоступном хранилище остается вариант по умолчанию.
+}
+
+sceneVariant.addEventListener('change', () => {
+  setSceneVariant(sceneVariant.value);
+  haptic('selectionChanged');
+  try {
+    localStorage.setItem(sceneStorageKey, sceneVariant.value);
+  } catch {
+    // Выбор действует до закрытия страницы.
+  }
+});
+
+scenePlay.addEventListener('click', () => play.click());
+
+function setSceneMotion(playing) {
+  cancelAnimationFrame(sceneMotionFrame);
+  if (reducedMotion.matches) {
+    scene.classList.remove('is-drifting');
+    sceneSpeed = idleSceneSpeed;
+    return;
+  }
+  scene.classList.add('is-drifting');
+  const animations = sceneSpots
+    .flatMap(spot => spot.getAnimations?.() ?? [])
+    .filter(animation => animation.animationName === 'spot-drift');
+  if (!animations.length || animations.some(animation => !animation.updatePlaybackRate)) {
+    return;
+  }
+
+  const from = sceneSpeed;
+  const to = playing ? 1.8 : idleSceneSpeed;
+  const started = performance.now();
+
+  function step(now) {
+    const progress = Math.min(1, (now - started) / (playing ? 420 : 650));
+    sceneSpeed = from + (to - from) * (1 - (1 - progress) ** 2);
+    animations.forEach(animation => animation.updatePlaybackRate(sceneSpeed));
+    if (progress < 1) sceneMotionFrame = requestAnimationFrame(step);
+  }
+
+  animations.forEach(animation => animation.updatePlaybackRate(from));
+  sceneMotionFrame = requestAnimationFrame(step);
+}
+
+reducedMotion.addEventListener('change', () => setSceneMotion(!audio.paused && !audio.ended));
+connection?.addEventListener('change', () => {
+  updateSceneEconomy();
+  setSceneMotion(!audio.paused && !audio.ended);
+});
+setSceneMotion(false);
 
 const mediaSession = navigator.mediaSession;
 const previousTracks = [];
@@ -120,16 +245,7 @@ function registerMediaActions() {
     play: () => { if (audio.paused) play.click(); },
     pause: () => audio.pause(),
     nexttrack: () => skip.click(),
-    previoustrack: () => {
-      if (loading) return;
-      const previous = previousTracks.pop();
-      if (!previous) {
-        seekTo(0);
-        return;
-      }
-      clearQueue();
-      useTrack(previous, null, !audio.paused, false);
-    },
+    previoustrack: () => previous.click(),
     seekbackward: null,
     seekforward: null,
     seekto: ({ seekTime }) => seekTo(seekTime)
@@ -206,7 +322,10 @@ async function fillQueue() {
 
 function showPlayback(playing, message) {
   play.classList.toggle('is-playing', playing);
-  play.setAttribute('aria-label', playing ? 'Пауза' : 'Воспроизвести');
+  const label = playing ? 'Пауза' : 'Воспроизвести';
+  play.setAttribute('aria-label', label);
+  scenePlay.setAttribute('aria-label', label);
+  setSceneMotion(playing);
   app.classList.toggle('paused', !playing);
   status.textContent = message;
 }
@@ -224,7 +343,9 @@ async function nextTrack(startPlaying) {
   if (loading) return;
   loading = true;
   play.disabled = true;
+  scenePlay.disabled = true;
   skip.disabled = true;
+  previous.disabled = true;
   audio.pause();
   showPlayback(false, 'Выбираю трек…');
 
@@ -254,11 +375,14 @@ async function nextTrack(startPlaying) {
   } catch (error) {
     const message = error.name === 'Error' ? error.message : 'Не удалось получить трек. Попробуй ещё раз.';
     showPlayback(false, message);
+    haptic('notificationOccurred', 'error');
   } finally {
     clearTimeout(timeout);
     loading = false;
     play.disabled = false;
+    scenePlay.disabled = false;
     skip.disabled = false;
+    previous.disabled = !currentTrack;
   }
 }
 
@@ -272,9 +396,16 @@ function useTrack(track, blob, startPlaying, rememberPrevious = true) {
   audio.src = playingUrl || track.src;
   if (previousUrl) URL.revokeObjectURL(previousUrl);
   currentTrack = track;
+  for (const result of results.querySelectorAll('[data-track-id]')) {
+    if (result.dataset.trackId === String(track.id)) result.setAttribute('aria-current', 'true');
+    else result.removeAttribute('aria-current');
+  }
   coverImage.hidden = true;
   if (track.cover) coverImage.src = track.cover;
   else coverImage.removeAttribute('src');
+  sceneSong.textContent = track.title || 'Без названия';
+  sceneTrackLabel.hidden = false;
+  sceneArtist.textContent = track.performer || '';
   updateMediaMetadata(track);
   updateMediaPosition();
   document.getElementById('track-title').textContent = track.title;
@@ -293,6 +424,8 @@ const searchForm = document.getElementById('track-search');
 const searchInput = document.getElementById('search-query');
 const panel = document.getElementById('search-results');
 const results = document.getElementById('search-matches');
+const playerCard = document.querySelector('.player');
+let searchPlayerAnimation;
 let searchTimer;
 let searchRequest;
 
@@ -312,16 +445,38 @@ async function searchTracks() {
     const tracks = await response.json();
     if (request.signal.aborted) return;
     results.replaceChildren();
-    for (const track of tracks) {
+    for (const [index, track] of tracks.entries()) {
       const row = document.createElement('button');
       row.type = 'button';
       row.className = 'search-result';
-      row.textContent = track.title;
+      row.style.setProperty('--result-delay', index * 24 + 'ms');
+      row.dataset.trackId = String(track.id);
+      if (currentTrack?.id === track.id) row.setAttribute('aria-current', 'true');
+
+      const thumbnail = document.createElement('span');
+      thumbnail.className = 'search-result__cover';
+      thumbnail.setAttribute('aria-hidden', 'true');
+      if (track.cover) {
+        const image = new Image(36, 36);
+        image.alt = '';
+        image.loading = 'lazy';
+        image.decoding = 'async';
+        image.addEventListener('error', () => { image.hidden = true; }, { once: true });
+        image.src = track.cover;
+        thumbnail.append(image);
+      }
+
+      const copy = document.createElement('span');
+      copy.className = 'search-result__copy';
+      const title = document.createElement('strong');
+      title.textContent = track.title;
+      copy.append(title);
       if (track.performer) {
         const artist = document.createElement('small');
         artist.textContent = track.performer;
-        row.append(artist);
+        copy.append(artist);
       }
+      row.append(thumbnail, copy);
       row.addEventListener('click', () => {
         if (loading) {
           statusLine.textContent = 'Плеер загружает трек. Попробуй ещё раз.';
@@ -329,17 +484,29 @@ async function searchTracks() {
         }
         closeSearch();
         searchInput.value = '';
-        document.querySelector('[data-screen="wave"]').click();
+        searchForm.classList.remove('has-query');
+        showScreen(document.querySelector('[data-screen="wave"]'), false);
         document.getElementById('play').focus({ preventScroll: true });
         audio.pause();
         clearQueue();
+        haptic('impactOccurred', 'light');
         useTrack(track, null, true);
+        if (!reducedMotion.matches && playerCard.animate) {
+          searchPlayerAnimation?.cancel();
+          searchPlayerAnimation = playerCard.animate(
+            [{ opacity: 0.65, transform: 'translateY(5px)' }, { opacity: 1, transform: 'translateY(0)' }],
+            { duration: 170, easing: 'ease-out' }
+          );
+        }
       });
       results.append(row);
     }
     statusLine.textContent = tracks.length ? '' : 'Треки не найдены';
   } catch {
-    if (!request.signal.aborted) statusLine.textContent = 'Поиск недоступен. Попробуй ещё раз.';
+    if (!request.signal.aborted) {
+      statusLine.textContent = 'Поиск недоступен. Попробуй ещё раз.';
+      haptic('notificationOccurred', 'error');
+    }
   }
 }
 
@@ -349,11 +516,18 @@ function scheduleSearch(delay) {
   closeSearch();
   results.replaceChildren();
   statusLine.textContent = '';
+  searchForm.classList.toggle('has-query', Boolean(searchInput.value));
   if (searchInput.value.trim().length < 2) return;
   panel.hidden = false;
   statusLine.textContent = 'Ищу…';
   searchTimer = setTimeout(searchTracks, delay);
 }
+
+document.getElementById('search-clear').addEventListener('click', () => {
+  searchInput.value = '';
+  searchInput.focus();
+  scheduleSearch(0);
+});
 
 searchInput.addEventListener('input', () => scheduleSearch(280));
 searchInput.addEventListener('focus', () => scheduleSearch(0));
@@ -379,13 +553,16 @@ function clock(seconds) {
 function updateTimeline(position, duration) {
   const available = Number.isFinite(duration) && duration > 0;
   const seconds = available ? Math.min(position, duration) : 0;
-  elapsed.textContent = clock(seconds);
+  const elapsedLabel = clock(seconds);
+  elapsed.textContent = elapsedLabel;
+  if (sceneClock.textContent !== elapsedLabel) sceneClock.textContent = elapsedLabel;
   durationLabel.textContent = available ? clock(duration) : '–:––';
   seek.disabled = !available;
   seek.max = available ? duration : 1;
   seek.value = seconds;
   seek.setAttribute('aria-valuetext', elapsed.textContent + ' из ' + durationLabel.textContent);
-  seek.style.setProperty('--progress', (available ? 100 * seconds / duration : 0) + '%');
+  seek.parentElement.style.setProperty('--progress', available ? seconds / duration : 0);
+  seek.parentElement.classList.toggle('is-resetting', !available || audio.seeking);
 }
 
 for (const event of ['loadedmetadata', 'durationchange', 'timeupdate', 'emptied', 'seeked']) {
@@ -405,6 +582,7 @@ nextTrack(false);
 updateTimeline(audio.currentTime, audio.duration);
 
 play.addEventListener('click', () => {
+  haptic('impactOccurred', 'light');
   if (!currentTrack) nextTrack(true);
   else if (audio.paused) startPlayback();
   else audio.pause();
@@ -419,16 +597,35 @@ audio.addEventListener('playing', () => {
 audio.addEventListener('pause', () => {
   if (!loading && audio.paused && audio.currentTime > 0) showPlayback(false, 'Пауза');
 });
-audio.addEventListener('error', () => showPlayback(false, 'Трек недоступен. Нажми «Дальше».'));
+audio.addEventListener('error', () => {
+  showPlayback(false, 'Трек недоступен. Нажми «Дальше».');
+  haptic('notificationOccurred', 'error');
+});
 audio.addEventListener('ended', () => nextTrack(true));
 
-skip.addEventListener('click', () => nextTrack(true));
+skip.addEventListener('click', () => {
+  haptic('impactOccurred', 'light');
+  nextTrack(true);
+});
+previous.addEventListener('click', () => {
+  if (loading || !currentTrack) return;
+  haptic('impactOccurred', 'light');
+  if (audio.currentTime > 3 || previousTracks.length === 0) {
+    audio.currentTime = 0;
+    return;
+  }
+  const track = previousTracks.pop();
+  clearQueue();
+  useTrack(track, null, !audio.paused, false);
+});
 shuffle.addEventListener('click', () => {
+  haptic('impactOccurred', 'light');
   clearQueue();
   shuffle.setAttribute('aria-pressed', String(shuffle.getAttribute('aria-pressed') !== 'true'));
   fillQueue();
 });
 repeat.addEventListener('click', () => {
+  haptic('impactOccurred', 'light');
   audio.loop = !audio.loop;
   repeat.setAttribute('aria-pressed', String(audio.loop));
   if (!audio.loop) {
@@ -440,7 +637,72 @@ repeat.addEventListener('click', () => {
 // Настройки и информация открываются поверх текущей вкладки.
 document.querySelectorAll('[data-dialog]').forEach((button) => {
   const panel = document.getElementById(button.dataset.dialog);
-  button.addEventListener('click', () => panel.showModal());
+  button.addEventListener('click', () => {
+    if (panel.open) return;
+    panel.showModal();
+    if (button.closest('.topbar')) haptic('selectionChanged');
+    if (panel.id === 'lyrics') haptic('impactOccurred', 'light');
+  });
+});
+
+document.querySelectorAll('.sheet').forEach(dialog => {
+  function closeSheet(event) {
+    event.preventDefault();
+    if (dialog.classList.contains('is-closing')) return;
+    if (dialog.id === 'settings' || dialog.id === 'about') haptic('impactOccurred', 'soft');
+    if (reducedMotion.matches || typeof dialog.getAnimations !== 'function') {
+      dialog.close();
+      return;
+    }
+
+    dialog.classList.add('is-closing');
+    const exit = dialog.getAnimations().find(animation => animation.animationName === 'sheet-out');
+    const finish = () => {
+      dialog.close();
+      dialog.classList.remove('is-closing');
+    };
+    if (exit) exit.finished.then(finish, finish);
+    else finish();
+  }
+
+  dialog.addEventListener('cancel', closeSheet);
+  dialog.querySelector('form[method="dialog"]').addEventListener('submit', closeSheet);
+});
+
+const aboutDialog = document.getElementById('about');
+function isAboutBackdrop(event) {
+  if (event.target !== aboutDialog) return false;
+  const { left, right, top, bottom } = aboutDialog.getBoundingClientRect();
+  return event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom;
+}
+
+let pressedAboutBackdrop = false;
+aboutDialog.addEventListener('pointerdown', event => {
+  pressedAboutBackdrop = isAboutBackdrop(event);
+});
+aboutDialog.addEventListener('click', event => {
+  if (pressedAboutBackdrop && isAboutBackdrop(event)) {
+    aboutDialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+  }
+  pressedAboutBackdrop = false;
+});
+
+aboutDialog.querySelectorAll('[data-open]').forEach(link => {
+  link.addEventListener('click', event => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    haptic('impactOccurred', 'light');
+    const method = link.dataset.open === 'telegram' ? 'openTelegramLink' : 'openLink';
+    try {
+      if (tg?.initData && typeof tg[method] === 'function') {
+        tg[method](link.href);
+        return;
+      }
+    } catch {
+      // Вне поддерживаемого клиента используем обычную вкладку.
+    }
+    window.open(link.href, '_blank', 'noopener,noreferrer');
+  });
 });
 
 const root = document.documentElement;
@@ -480,6 +742,7 @@ function applyTheme() {
   }
 
   slider.value = themes.indexOf(theme);
+  slider.parentElement.style.setProperty('--theme-step', slider.value);
   slider.setAttribute('aria-valuetext', choices[slider.value].textContent);
   choices.forEach((choice) => {
     choice.setAttribute('aria-pressed', String(choice.dataset.themeIndex === slider.value));
@@ -487,7 +750,9 @@ function applyTheme() {
 }
 
 function selectTheme(index) {
+  if (theme === themes[index]) return;
   theme = themes[index];
+  haptic('selectionChanged');
   applyTheme();
   try {
     localStorage.setItem(storageKey, theme);
