@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400..900&amp;display=swap">
-<link rel="stylesheet" href="style.css?v=2c99c7e4a9">
+<link rel="stylesheet" href="style.css?v=e10adccb7b">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
@@ -42,7 +42,11 @@
 
     <main class="main">
 
-      <section class="screen" id="favorites">
+      <section class="screen" id="favorites" aria-labelledby="favorites-title">
+        <header class="favorites-header">
+          <h1 id="favorites-title">Избранное</h1>
+          <p>Здесь собраны треки, которым ты поставил лайк.</p>
+        </header>
         <p class="empty">Пока пусто</p>
         <div id="favorite-tracks" hidden></div>
       </section>
@@ -260,6 +264,6 @@
       <p class="about__thanks">Спасибо, что вы здесь 💜</p>
     </div>
   </dialog>
-<script src="script.js?v=d08f33b8ef"></script>
+<script src="script.js?v=405a021f2f"></script>
 </body>
 </html>

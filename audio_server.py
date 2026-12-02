@@ -133,6 +133,46 @@ class AudioServer:
             owner = False
         return web.json_response({"owner": owner}, headers={"Cache-Control": "no-store"})
 
+    async def wave_favorites(self, request):
+        try:
+            payload = await request.json()
+            if not isinstance(payload, dict):
+                raise ValueError
+            init_data = payload.get("initData")
+            if not isinstance(init_data, str):
+                raise ValueError
+        except ValueError:
+            raise web.HTTPBadRequest(text="Некорректный запрос")
+
+        try:
+            launch = safe_parse_webapp_init_data(self.bot.token, init_data)
+            age = time() - launch.auth_date.timestamp()
+            if not launch.user or not -60 <= age < 86400:
+                raise ValueError
+        except (ValueError, KeyError):
+            raise web.HTTPUnauthorized(text="Откройте loadF через Telegram заново")
+
+        legacy = payload.get("legacy", [])
+        changes = payload.get("changes", [])
+        def valid_id(value):
+            return type(value) is int and 0 < value <= 2**53 - 1
+
+        if (
+            not isinstance(legacy, list) or not all(map(valid_id, legacy))
+            or not isinstance(changes, list)
+            or not all(
+                isinstance(change, list) and len(change) == 2
+                and valid_id(change[0]) and type(change[1]) is bool
+                for change in changes
+            )
+        ):
+            raise web.HTTPBadRequest(text="Некорректный список треков")
+
+        rows = db.sync_miniapp_favorites(launch.user.id, legacy, changes)
+        return web.json_response(
+            [self.track_info(row) for row in rows], headers={"Cache-Control": "no-store"}
+        )
+
     async def wave_next(self, request):
         try:
             previous = int(request.query.get("after", 0))
@@ -266,6 +306,7 @@ async def serve_audio(bot):
     app = web.Application()
     app.router.add_get("/tracks/{uid}.mp3", service.audio)
     app.router.add_post("/api/profile", service.profile)
+    app.router.add_post("/api/wave/favorites", service.wave_favorites)
     app.router.add_get("/api/wave/next", service.wave_next)
     app.router.add_get(r"/api/wave/audio/{track_id:[0-9]{1,18}}", service.wave_audio)
     app.router.add_get("/api/wave/search", service.wave_search)

@@ -71,6 +71,10 @@ function showScreen(tab, animate = true) {
     screen.classList.toggle('is-entering', active && animate);
   });
   scrollArea.scrollTop = scrollPositions.get(tab.dataset.screen) ?? 0;
+  if (tab.dataset.screen === 'favorites') {
+    loadFavoriteDurations();
+    syncFavorites();
+  }
   if (tab.dataset.screen === 'profile') loadProfileBadge();
 }
 
@@ -437,11 +441,75 @@ const like = document.getElementById('like');
 const dislike = document.getElementById('dislike');
 const favorites = document.getElementById('favorite-tracks');
 const reactionKey = 'loadF.reactions.' + (tg?.initDataUnsafe?.user?.id ?? 'guest');
+const syncKey = reactionKey + '.sync';
 let reactions = new Map();
+let pendingFavorites = new Map();
+let importedFavorites = false;
+let syncingFavorites = false;
 try {
-  reactions = new Map(JSON.parse(localStorage.getItem(reactionKey) || '[]'));
+  const saved = JSON.parse(localStorage.getItem(syncKey));
+  reactions = new Map(saved?.reactions ?? JSON.parse(localStorage.getItem(reactionKey) || '[]'));
+  pendingFavorites = new Map(saved?.pending ?? []);
+  importedFavorites = saved?.imported === true;
 } catch {
   // При недоступном хранилище реакции действуют в текущем сеансе.
+}
+
+function queueFavoriteChange(id, liked) {
+  if (!tg?.initData) return;
+  pendingFavorites.set(id, [Number(id), liked]);
+  syncFavorites();
+}
+
+async function syncFavorites() {
+  if (!tg?.initData || syncingFavorites) return;
+  syncingFavorites = true;
+  const sent = new Map(pendingFavorites);
+  let acknowledged = false;
+  try {
+    const response = await fetch('/api/wave/favorites', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        initData: tg.initData,
+        legacy: importedFavorites ? [] : [...reactions.values()].filter(Boolean).map(track => Number(track.id)),
+        changes: [...sent.values()]
+      })
+    });
+    if (!response.ok) return;
+    const tracks = await response.json();
+    if (!Array.isArray(tracks)) return;
+
+    for (const [id, change] of sent) {
+      if (pendingFavorites.get(id) === change) pendingFavorites.delete(id);
+    }
+    const previousIds = [...reactions].filter(([, track]) => track).map(([id]) => id);
+    const merged = new Map([...reactions].filter(([, track]) => track === false));
+    for (const track of tracks) {
+      const id = String(track.id);
+      if (pendingFavorites.has(id)) continue;
+      const duration = reactions.get(id)?.duration;
+      merged.set(id, duration > 0 ? { ...track, duration } : track);
+    }
+    for (const [id, [, liked]] of pendingFavorites) {
+      if (liked && reactions.get(id)) merged.set(id, reactions.get(id));
+    }
+    reactions = merged;
+    importedFavorites = true;
+    acknowledged = true;
+    saveReactions();
+    updateReactionButtons();
+    const nextIds = [...reactions].filter(([, track]) => track).map(([id]) => id);
+    if (JSON.stringify(previousIds) !== JSON.stringify(nextIds)) {
+      renderFavorites();
+      loadFavoriteDurations();
+    }
+  } catch {
+    // Повторим синхронизацию при восстановлении сети или следующем открытии вкладки.
+  } finally {
+    syncingFavorites = false;
+    if (acknowledged && pendingFavorites.size) syncFavorites();
+  }
 }
 
 function updateReactionButtons() {
@@ -453,9 +521,93 @@ function updateReactionButtons() {
 
 function renderFavorites() {
   const liked = [...reactions.values()].filter(Boolean).reverse();
-  favorites.replaceChildren(...liked.map(track => trackRow(track)));
+  favorites.replaceChildren(...liked.map(favoriteRow));
   favorites.hidden = !liked.length;
   document.querySelector('#favorites .empty').hidden = Boolean(liked.length);
+}
+
+function favoriteRow(track) {
+  const item = document.createElement('div');
+  item.className = 'favorite-row';
+
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'favorite-remove';
+  remove.setAttribute('aria-label', `Убрать «${track.title}» из избранного`);
+  remove.append(dislike.querySelector('svg').cloneNode(true));
+  remove.addEventListener('click', () => {
+    const next = item.nextElementSibling || item.previousElementSibling;
+    reactions.delete(String(track.id));
+    queueFavoriteChange(String(track.id), false);
+    saveReactions();
+    updateReactionButtons();
+    item.remove();
+    const empty = !favorites.childElementCount;
+    favorites.hidden = empty;
+    document.querySelector('#favorites .empty').hidden = !empty;
+    (next?.querySelector('.favorite-remove') || activeTab).focus();
+    haptic('impactOccurred', 'light');
+  });
+
+  const time = document.createElement('span');
+  time.className = 'favorite-duration';
+  time.textContent = track.duration > 0 ? clock(track.duration) : '—';
+  item.append(trackRow(track), remove, time);
+  return item;
+}
+
+function saveReactions() {
+  try {
+    localStorage.setItem(syncKey, JSON.stringify({
+      reactions: [...reactions],
+      pending: [...pendingFavorites],
+      imported: importedFavorites
+    }));
+  } catch {
+    // Оставляем изменения в памяти при заполненном хранилище.
+  }
+}
+
+function rememberDuration(track, seconds) {
+  if (!Number.isFinite(seconds) || seconds <= 0) return;
+  const duration = Math.floor(seconds);
+  const savedTrack = reactions.get(String(track.id));
+  const changed = savedTrack && savedTrack.duration !== duration;
+  track.duration = duration;
+  if (!changed) return;
+  savedTrack.duration = duration;
+  saveReactions();
+  const label = favorites.querySelector(`[data-track-id="${CSS.escape(String(track.id))}"] + .favorite-remove + .favorite-duration`);
+  if (label) label.textContent = clock(track.duration);
+}
+
+let readingFavoriteDurations = false;
+async function loadFavoriteDurations() {
+  if (readingFavoriteDurations) return;
+  readingFavoriteDurations = true;
+  try {
+    for (const track of reactions.values()) {
+      if (activeTab.dataset.screen !== 'favorites') break;
+      if (!track?.src || track.duration > 0) continue;
+      const probe = new Audio();
+      probe.preload = 'metadata';
+      await new Promise(resolve => {
+        const finish = () => {
+          clearTimeout(timeout);
+          rememberDuration(track, probe.duration);
+          probe.removeAttribute('src');
+          probe.load();
+          resolve();
+        };
+        const timeout = setTimeout(finish, 8000);
+        probe.addEventListener('loadedmetadata', finish, { once: true });
+        probe.addEventListener('error', finish, { once: true });
+        probe.src = track.src;
+      });
+    }
+  } finally {
+    readingFavoriteDurations = false;
+  }
 }
 
 function reactToTrack(positive) {
@@ -464,11 +616,8 @@ function reactToTrack(positive) {
   const wasSelected = (positive ? like : dislike).getAttribute('aria-pressed') === 'true';
   reactions.delete(id);
   if (!wasSelected) reactions.set(id, positive ? currentTrack : false);
-  try {
-    localStorage.setItem(reactionKey, JSON.stringify([...reactions]));
-  } catch {
-    // Оставляем изменения в памяти при заполненном хранилище.
-  }
+  if (positive || !wasSelected) queueFavoriteChange(id, positive && !wasSelected);
+  saveReactions();
   updateReactionButtons();
   renderFavorites();
   haptic('impactOccurred', 'light');
@@ -478,6 +627,11 @@ function reactToTrack(positive) {
 like.addEventListener('click', () => reactToTrack(true));
 dislike.addEventListener('click', () => reactToTrack(false));
 renderFavorites();
+syncFavorites();
+window.addEventListener('online', syncFavorites);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) syncFavorites();
+});
 
 function closeSearch() {
   clearTimeout(searchTimer);
@@ -618,6 +772,10 @@ function updateTimeline(position, duration) {
   seek.parentElement.style.setProperty('--progress', available ? seconds / duration : 0);
   seek.parentElement.classList.toggle('is-resetting', !available || audio.seeking);
 }
+
+audio.addEventListener('durationchange', () => {
+  if (currentTrack) rememberDuration(currentTrack, audio.duration);
+});
 
 for (const event of ['loadedmetadata', 'durationchange', 'timeupdate', 'emptied', 'seeked']) {
   audio.addEventListener(event, () => updateTimeline(audio.currentTime, audio.duration));

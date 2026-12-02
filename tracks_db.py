@@ -18,6 +18,17 @@ CREATE TABLE IF NOT EXISTS tracks(
     performer TEXT,
     source    TEXT
 );
+CREATE TABLE IF NOT EXISTS miniapp_users(
+    telegram_id INTEGER PRIMARY KEY,
+    registered_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS miniapp_favorites(
+    telegram_id INTEGER NOT NULL REFERENCES miniapp_users(telegram_id),
+    track_id INTEGER NOT NULL REFERENCES tracks(id),
+    liked INTEGER NOT NULL CHECK (liked IN (0, 1)),
+    updated_at TEXT NOT NULL DEFAULT (STRFTIME('%Y-%m-%d %H:%M:%f', 'now')),
+    PRIMARY KEY (telegram_id, track_id)
+);
 CREATE VIRTUAL TABLE IF NOT EXISTS tracks_fts USING fts5(
     title, performer,
     content='tracks', content_rowid='id',
@@ -215,3 +226,28 @@ def wave_queue(after, excluded, shuffled, limit):
         sql += " ORDER BY (t.id <= ?), t.id"
         params.append(after)
     return con.execute(sql + " LIMIT ?", (*params, limit)).fetchall()
+
+def sync_miniapp_favorites(telegram_id, legacy_ids, changes):
+    with con:
+        con.execute("INSERT OR IGNORE INTO miniapp_users(telegram_id) VALUES (?)", (telegram_id,))
+        # Keep removed rows so a later import from another device cannot restore them.
+        con.executemany(
+            """INSERT OR IGNORE INTO miniapp_favorites(telegram_id, track_id, liked)
+               SELECT ?, id, 1 FROM tracks WHERE id = ?""",
+            ((telegram_id, track_id) for track_id in legacy_ids),
+        )
+        con.executemany(
+            """INSERT INTO miniapp_favorites(telegram_id, liked, track_id)
+               SELECT ?, ?, id FROM tracks WHERE id = ?
+               ON CONFLICT(telegram_id, track_id) DO UPDATE SET
+                 liked = excluded.liked, updated_at = excluded.updated_at
+               WHERE miniapp_favorites.liked <> excluded.liked""",
+            ((telegram_id, liked, track_id) for track_id, liked in changes),
+        )
+        return con.execute(
+            """SELECT t.id, t.title, t.performer
+               FROM miniapp_favorites AS f JOIN tracks AS t ON t.id = f.track_id
+               WHERE f.telegram_id = ? AND f.liked = 1
+               ORDER BY f.updated_at, t.id""",
+            (telegram_id,),
+        ).fetchall()
