@@ -22,6 +22,7 @@ log = logging.getLogger(__name__)
 log = logging.getLogger(__name__)
 FILE_TTL = 180
 MAX_PENDING = 4
+WAVE_PREFETCH_LIMIT = 20
 COVER_TIMEOUT = 8      # сколько максимум ждём поиск обложки, потом ставим локальную
 
 
@@ -210,11 +211,11 @@ class AudioServer:
     async def wave_queue(self, request):
         try:
             excluded = [int(value) for value in request.query["exclude"].split(",")]
-            if not 1 <= len(excluded) <= 6 or not all(0 < n < 2**63 for n in excluded):
+            if not 1 <= len(excluded) <= WAVE_PREFETCH_LIMIT + 1 or not all(0 < n < 2**63 for n in excluded):
                 raise ValueError
         except (KeyError, ValueError):
             raise web.HTTPBadRequest(text="Некорректная очередь")
-        limit = 6 - len(excluded)
+        limit = WAVE_PREFETCH_LIMIT + 1 - len(excluded)
         rows = db.wave_queue(excluded[-1], excluded, request.query.get("shuffle") == "1", limit)
         return web.json_response([self.track_info(row) for row in rows],
                                  headers={"Cache-Control": "no-store"})

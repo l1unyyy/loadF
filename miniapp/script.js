@@ -105,12 +105,14 @@ const previous = document.getElementById('previous');
 let currentTrack = null;
 let loading = false;
 
-// Очередь хранит до пяти файлов. Два фоновых скачивания оставляют
-// серверу свободные слоты для текущего аудио и обложки.
+const WAVE_PREFETCH_LIMIT = 20;
+// Оставляем серверу слот для трека, который пользователь выбрал вручную.
+const WAVE_PREFETCH_PARALLEL = 3;
 const upcoming = [];
 let generation = 0;
 let listing = null;
 let activeDownloads = 0;
+let loadingQueueCover = false;
 let playingUrl = null;
 const coverImage = document.getElementById('track-cover');
 coverImage.onload = () => { coverImage.hidden = false; };
@@ -283,10 +285,36 @@ async function downloadAhead(entry) {
   }
 }
 
+function preloadQueueCover(entry) {
+  loadingQueueCover = true;
+  const image = new Image();
+  entry.coverImage = image;
+  let finished = false;
+
+  function finish(keepImage) {
+    if (finished) return;
+    finished = true;
+    clearTimeout(timeout);
+    if (!keepImage) image.removeAttribute('src');
+    loadingQueueCover = false;
+    startDownloads();
+  }
+
+  entry.cancelCover = () => finish(false);
+  const timeout = setTimeout(entry.cancelCover, 15000);
+  image.src = entry.track.cover;
+  image.decode().then(() => finish(true), entry.cancelCover);
+}
+
 function startDownloads() {
   if (audio.paused || audio.loop) return;
+  if (!loadingQueueCover && activeDownloads < WAVE_PREFETCH_PARALLEL) {
+    const entry = upcoming.find(item => item.track.cover && !item.coverImage);
+    if (entry) preloadQueueCover(entry);
+  }
+
   for (const entry of upcoming) {
-    if (activeDownloads >= 2) break;
+    if (activeDownloads + Number(loadingQueueCover) >= WAVE_PREFETCH_PARALLEL) break;
     if (!entry.download) {
       activeDownloads++;
       entry.controller = new AbortController();
@@ -299,12 +327,17 @@ function clearQueue() {
   generation++;
   listing?.controller.abort();
   listing = null;
-  upcoming.splice(0).forEach(entry => entry.controller?.abort());
+  for (const entry of upcoming.splice(0)) {
+    entry.controller?.abort();
+    entry.cancelCover?.();
+  }
 }
 
 async function fillQueue() {
-  if (audio.paused || audio.loop || !currentTrack || listing || upcoming.length >= 5) return;
+  if (audio.paused || audio.loop || !currentTrack || listing || upcoming.length >= WAVE_PREFETCH_LIMIT) return;
   const version = generation;
+  const queuedAtRequest = upcoming.length;
+  let consumedDuringRequest = false;
   const controller = new AbortController();
   const ids = [currentTrack.id, ...upcoming.map(entry => entry.track.id)];
   const query = new URLSearchParams({
@@ -317,13 +350,17 @@ async function fillQueue() {
       if (!response.ok) return;
       const tracks = await response.json();
       if (version !== generation) return;
-      for (const track of tracks) upcoming.push({ track });
+      consumedDuringRequest = upcoming.length < queuedAtRequest;
+      const availableSlots = WAVE_PREFETCH_LIMIT - upcoming.length;
+      for (const track of tracks.slice(0, availableSlots)) upcoming.push({ track });
       startDownloads();
     })
     .catch(() => {})
     .finally(() => {
       clearTimeout(timer);
-      if (version === generation) listing = null;
+      if (version !== generation) return;
+      listing = null;
+      if (consumedDuringRequest) fillQueue();
     });
   listing = { controller, job };
 }
@@ -343,7 +380,10 @@ async function startPlayback() {
   status.textContent = 'Загружаю аудио…';
   if (audio.error) audio.load();
   try {
-    await audio.play();
+    const playback = audio.play();
+    startDownloads();
+    fillQueue();
+    await playback;
   } catch (error) {
     if (track !== currentTrack || error.name === 'AbortError') return;
     if (error.name === 'NotAllowedError') showPlayback(false, 'Нажми «Играть»');
@@ -414,8 +454,10 @@ function useTrack(track, blob, startPlaying, rememberPrevious = true) {
     else result.removeAttribute('aria-current');
   }
   coverImage.hidden = true;
-  if (track.cover) coverImage.src = track.cover;
-  else coverImage.removeAttribute('src');
+  if (track.cover) {
+    coverImage.src = track.cover;
+    if (coverImage.complete && coverImage.naturalWidth) coverImage.hidden = false;
+  } else coverImage.removeAttribute('src');
   sceneSong.textContent = track.title || 'Без названия';
   sceneArtist.textContent = track.performer || '';
   updateMediaMetadata(track);
