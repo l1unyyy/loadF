@@ -2,12 +2,12 @@
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Моя волна</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400..900&amp;display=swap">
-<link rel="stylesheet" href="style.css?v=dff0e84b90">
+<link rel="stylesheet" href="style.css?v=2c99c7e4a9">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
@@ -44,9 +44,10 @@
 
       <section class="screen" id="favorites">
         <p class="empty">Пока пусто</p>
+        <div id="favorite-tracks" hidden></div>
       </section>
 
-      <section class="screen active" id="wave">
+      <section class="screen active" id="wave" aria-labelledby="wave-title">
         <div class="scene" id="wave-scene" data-variant="rainbow">
           <div class="scene__veil" aria-hidden="true">
             <div class="scene__spot"></div>
@@ -56,15 +57,23 @@
             <div class="scene__spot"></div>
           </div>
           <div class="scene__content">
-            <h1 class="title">Моя волна</h1>
+            <h1 id="wave-title">Моя волна</h1>
             <span class="scene__clock" id="scene-clock" aria-hidden="true">0:00</span>
             <div class="scene__track">
-              <p class="scene__track-label" id="scene-track-label" hidden>Сейчас играет</p>
-              <p id="scene-song">Включи «Мою волну»</p>
+              <p class="scene__caption">Сейчас играет</p>
+              <p id="scene-song"></p>
               <p id="scene-artist"></p>
             </div>
           </div>
           <button type="button" class="scene__toggle" id="scene-play" aria-label="Воспроизвести"></button>
+          <div class="scene__reactions" role="group" aria-label="Оценка трека">
+            <button type="button" id="dislike" aria-label="Не нравится" aria-pressed="false" disabled>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 4.8a5.4 5.4 0 0 0-7.6 0l-.9.9-.9-.9a5.4 5.4 0 0 0-7.6 7.6L12 21l8.5-8.6a5.4 5.4 0 0 0 0-7.6Z M13 5l-3 5 4 2-3 5"/></svg>
+            </button>
+            <button type="button" id="like" aria-label="Нравится" aria-pressed="false" disabled>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 4.8a5.4 5.4 0 0 0-7.6 0l-.9.9-.9-.9a5.4 5.4 0 0 0-7.6 7.6L12 21l8.5-8.6a5.4 5.4 0 0 0 0-7.6Z"/></svg>
+            </button>
+          </div>
         </div>
 
         <section class="player" aria-label="Музыкальный плеер">
@@ -251,6 +260,6 @@
       <p class="about__thanks">Спасибо, что вы здесь 💜</p>
     </div>
   </dialog>
-<script src="script.js?v=b1e06ae1e4"></script>
+<script src="script.js?v=d08f33b8ef"></script>
 </body>
 </html>

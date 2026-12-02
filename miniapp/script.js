@@ -1,3 +1,8 @@
+// Safari может передавать жест масштабирования отдельно от touch-action.
+for (const event of ['gesturestart', 'gesturechange']) {
+  document.addEventListener(event, gesture => gesture.preventDefault(), { passive: false });
+}
+
 // Подключение к Telegram (если открыто не в Telegram, просто пропустим)
 const tg = window.Telegram && window.Telegram.WebApp;
 if (tg) {
@@ -112,7 +117,6 @@ const scenePlay = document.getElementById('scene-play');
 const sceneSong = document.getElementById('scene-song');
 const sceneArtist = document.getElementById('scene-artist');
 const sceneClock = document.getElementById('scene-clock');
-const sceneTrackLabel = document.getElementById('scene-track-label');
 const sceneSpots = [...scene.querySelectorAll('.scene__spot')];
 const connection = navigator.connection;
 const limitedHardware = navigator.deviceMemory <= 2 || navigator.hardwareConcurrency <= 4;
@@ -124,7 +128,7 @@ function updateSceneEconomy() {
 updateSceneEconomy();
 
 let sceneMotionFrame;
-const idleSceneSpeed = 2;
+const idleSceneSpeed = 0.4;
 let sceneSpeed = idleSceneSpeed;
 
 // TEMP: сохранение палитры карточки.
@@ -396,7 +400,8 @@ function useTrack(track, blob, startPlaying, rememberPrevious = true) {
   audio.src = playingUrl || track.src;
   if (previousUrl) URL.revokeObjectURL(previousUrl);
   currentTrack = track;
-  for (const result of results.querySelectorAll('[data-track-id]')) {
+  updateReactionButtons();
+  for (const result of document.querySelectorAll('#search-matches [data-track-id], #favorite-tracks [data-track-id]')) {
     if (result.dataset.trackId === String(track.id)) result.setAttribute('aria-current', 'true');
     else result.removeAttribute('aria-current');
   }
@@ -404,7 +409,6 @@ function useTrack(track, blob, startPlaying, rememberPrevious = true) {
   if (track.cover) coverImage.src = track.cover;
   else coverImage.removeAttribute('src');
   sceneSong.textContent = track.title || 'Без названия';
-  sceneTrackLabel.hidden = false;
   sceneArtist.textContent = track.performer || '';
   updateMediaMetadata(track);
   updateMediaPosition();
@@ -429,10 +433,113 @@ let searchPlayerAnimation;
 let searchTimer;
 let searchRequest;
 
+const like = document.getElementById('like');
+const dislike = document.getElementById('dislike');
+const favorites = document.getElementById('favorite-tracks');
+const reactionKey = 'loadF.reactions.' + (tg?.initDataUnsafe?.user?.id ?? 'guest');
+let reactions = new Map();
+try {
+  reactions = new Map(JSON.parse(localStorage.getItem(reactionKey) || '[]'));
+} catch {
+  // При недоступном хранилище реакции действуют в текущем сеансе.
+}
+
+function updateReactionButtons() {
+  const reaction = reactions.get(String(currentTrack?.id));
+  like.disabled = dislike.disabled = !currentTrack;
+  like.setAttribute('aria-pressed', String(Boolean(reaction)));
+  dislike.setAttribute('aria-pressed', String(reaction === false));
+}
+
+function renderFavorites() {
+  const liked = [...reactions.values()].filter(Boolean).reverse();
+  favorites.replaceChildren(...liked.map(track => trackRow(track)));
+  favorites.hidden = !liked.length;
+  document.querySelector('#favorites .empty').hidden = Boolean(liked.length);
+}
+
+function reactToTrack(positive) {
+  if (!currentTrack || loading) return;
+  const id = String(currentTrack.id);
+  const wasSelected = (positive ? like : dislike).getAttribute('aria-pressed') === 'true';
+  reactions.delete(id);
+  if (!wasSelected) reactions.set(id, positive ? currentTrack : false);
+  try {
+    localStorage.setItem(reactionKey, JSON.stringify([...reactions]));
+  } catch {
+    // Оставляем изменения в памяти при заполненном хранилище.
+  }
+  updateReactionButtons();
+  renderFavorites();
+  haptic('impactOccurred', 'light');
+  if (!positive && !wasSelected) nextTrack(true);
+}
+
+like.addEventListener('click', () => reactToTrack(true));
+dislike.addEventListener('click', () => reactToTrack(false));
+renderFavorites();
+
 function closeSearch() {
   clearTimeout(searchTimer);
   searchRequest?.abort();
   panel.hidden = true;
+}
+
+function trackRow(track, index = 0) {
+  const row = document.createElement('button');
+  row.type = 'button';
+  row.className = 'search-result';
+  row.style.setProperty('--result-delay', index * 24 + 'ms');
+  row.dataset.trackId = String(track.id);
+  if (currentTrack?.id === track.id) row.setAttribute('aria-current', 'true');
+
+  const thumbnail = document.createElement('span');
+  thumbnail.className = 'search-result__cover';
+  thumbnail.setAttribute('aria-hidden', 'true');
+  if (track.cover) {
+    const image = new Image(36, 36);
+    image.alt = '';
+    image.loading = 'lazy';
+    image.decoding = 'async';
+    image.addEventListener('error', () => { image.hidden = true; }, { once: true });
+    image.src = track.cover;
+    thumbnail.append(image);
+  }
+
+  const copy = document.createElement('span');
+  copy.className = 'search-result__copy';
+  const title = document.createElement('strong');
+  title.textContent = track.title;
+  copy.append(title);
+  if (track.performer) {
+    const artist = document.createElement('small');
+    artist.textContent = track.performer;
+    copy.append(artist);
+  }
+  row.append(thumbnail, copy);
+  row.addEventListener('click', () => {
+    if (loading) {
+      statusLine.textContent = 'Плеер загружает трек. Попробуй ещё раз.';
+      return;
+    }
+    closeSearch();
+    searchInput.value = '';
+    searchForm.classList.remove('has-query');
+    showScreen(document.querySelector('[data-screen="wave"]'), false);
+    document.getElementById('play').focus({ preventScroll: true });
+    audio.pause();
+    clearQueue();
+    haptic('impactOccurred', 'light');
+    useTrack(track, null, true);
+    if (!reducedMotion.matches && playerCard.animate) {
+      searchPlayerAnimation?.cancel();
+      searchPlayerAnimation = playerCard.animate(
+        [{ opacity: 0.65, transform: 'translateY(5px)' }, { opacity: 1, transform: 'translateY(0)' }],
+        { duration: 170, easing: 'ease-out' }
+      );
+    }
+  });
+  return row;
 }
 
 async function searchTracks() {
@@ -446,60 +553,7 @@ async function searchTracks() {
     if (request.signal.aborted) return;
     results.replaceChildren();
     for (const [index, track] of tracks.entries()) {
-      const row = document.createElement('button');
-      row.type = 'button';
-      row.className = 'search-result';
-      row.style.setProperty('--result-delay', index * 24 + 'ms');
-      row.dataset.trackId = String(track.id);
-      if (currentTrack?.id === track.id) row.setAttribute('aria-current', 'true');
-
-      const thumbnail = document.createElement('span');
-      thumbnail.className = 'search-result__cover';
-      thumbnail.setAttribute('aria-hidden', 'true');
-      if (track.cover) {
-        const image = new Image(36, 36);
-        image.alt = '';
-        image.loading = 'lazy';
-        image.decoding = 'async';
-        image.addEventListener('error', () => { image.hidden = true; }, { once: true });
-        image.src = track.cover;
-        thumbnail.append(image);
-      }
-
-      const copy = document.createElement('span');
-      copy.className = 'search-result__copy';
-      const title = document.createElement('strong');
-      title.textContent = track.title;
-      copy.append(title);
-      if (track.performer) {
-        const artist = document.createElement('small');
-        artist.textContent = track.performer;
-        copy.append(artist);
-      }
-      row.append(thumbnail, copy);
-      row.addEventListener('click', () => {
-        if (loading) {
-          statusLine.textContent = 'Плеер загружает трек. Попробуй ещё раз.';
-          return;
-        }
-        closeSearch();
-        searchInput.value = '';
-        searchForm.classList.remove('has-query');
-        showScreen(document.querySelector('[data-screen="wave"]'), false);
-        document.getElementById('play').focus({ preventScroll: true });
-        audio.pause();
-        clearQueue();
-        haptic('impactOccurred', 'light');
-        useTrack(track, null, true);
-        if (!reducedMotion.matches && playerCard.animate) {
-          searchPlayerAnimation?.cancel();
-          searchPlayerAnimation = playerCard.animate(
-            [{ opacity: 0.65, transform: 'translateY(5px)' }, { opacity: 1, transform: 'translateY(0)' }],
-            { duration: 170, easing: 'ease-out' }
-          );
-        }
-      });
-      results.append(row);
+      results.append(trackRow(track, index));
     }
     statusLine.textContent = tracks.length ? '' : 'Треки не найдены';
   } catch {
