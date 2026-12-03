@@ -40,6 +40,7 @@ class LimitedMediaWriter(BufferedWriter):
         return super().write(data)
 
 WAVE_PREFETCH_LIMIT = 20
+WAVE_RECENT_LIMIT = 256
 COVER_TIMEOUT = 8      # сколько максимум ждём поиск обложки, потом ставим локальную
 
 
@@ -311,12 +312,20 @@ class AudioServer:
 
     async def wave_queue(self, request):
         try:
-            excluded = [int(value) for value in request.query["exclude"].split(",")]
-            if not 1 <= len(excluded) <= WAVE_PREFETCH_LIMIT + 1 or not all(0 < n < 2**63 for n in excluded):
+            queue_raw = request.query["exclude"]
+            recent_raw = request.query.get("recent", "")
+            queue_ids = [int(value) for value in queue_raw.split(",")] if queue_raw else []
+            recent_ids = [int(value) for value in recent_raw.split(",")] if recent_raw else []
+            if (
+                len(queue_ids) > WAVE_PREFETCH_LIMIT + 1
+                or len(recent_ids) > WAVE_RECENT_LIMIT
+                or not all(0 < n < 2**63 for n in (*queue_ids, *recent_ids))
+            ):
                 raise ValueError
         except (KeyError, ValueError):
             raise web.HTTPBadRequest(text="Некорректная очередь")
-        limit = WAVE_PREFETCH_LIMIT + 1 - len(excluded)
+        limit = min(WAVE_PREFETCH_LIMIT, WAVE_PREFETCH_LIMIT + 1 - len(queue_ids))
+        excluded = list(dict.fromkeys((*queue_ids, *recent_ids)))
         if limit and request.query.get("personalized") == "1":
             performers = [
                 name for name in request.query.getall("artist", [])[:8]
@@ -324,7 +333,8 @@ class AudioServer:
             ]
             rows = db.wave_candidates(excluded, performers, limit * 2)
         else:
-            rows = db.wave_queue(excluded[-1], excluded, request.query.get("shuffle") == "1", limit)
+            rows = db.wave_queue(queue_ids[-1] if queue_ids else 0, excluded,
+                                request.query.get("shuffle") == "1", limit)
         return web.json_response([self.track_info(row) for row in rows],
                                  headers={"Cache-Control": "no-store"})
 
@@ -336,6 +346,12 @@ class AudioServer:
 
     async def wave_cover(self, request):
         track_id = int(request.match_info["track_id"])
+        cover = db.seed_cover(track_id)
+        if cover:
+            return web.Response(body=cover[0], content_type="image/jpeg", headers={
+                "Cache-Control": "private, max-age=300",
+                "Vary": "Cookie",
+            })
         row = db.con.execute("""
             SELECT c.thumbnail_id FROM audio_thumbnails c
             JOIN tracks t ON t.file_id = c.audio_file_id WHERE t.id = ?

@@ -125,6 +125,8 @@ let currentTrack = null;
 let loading = false;
 
 const WAVE_PREFETCH_LIMIT = 20;
+const WAVE_REPEAT_MS = 60 * 60 * 1000;
+const WAVE_RECENT_API_LIMIT = 256;
 // Оставляем серверу слот для трека, который пользователь выбрал вручную.
 const WAVE_PREFETCH_PARALLEL = 3;
 const upcoming = [];
@@ -354,6 +356,93 @@ function clearQueue() {
 
 // Один набор параметров Beta на исполнителя. Сигналы прослушивания храним локально.
 const waveTasteKey = 'loadF.waveTaste.' + (tg?.initDataUnsafe?.user?.id ?? 'guest');
+const waveRecentKey = waveTasteKey + '.recent';
+const waveRecent = new Map();
+let waveCurrentStarted = false;
+
+function waveSongKey(track) {
+  const normalize = value => String(value ?? '').normalize('NFKC').toLowerCase()
+    .replace(/[\p{P}\s]+/gu, ' ').trim();
+  const artist = normalize(track.performer);
+  const title = normalize(track.title);
+  return artist && title && title !== 'без названия' ? JSON.stringify([artist, title]) : '';
+}
+
+function recentWaveTracks(now = Date.now()) {
+  const cutoff = now - WAVE_REPEAT_MS;
+  for (const [id, info] of waveRecent) {
+    if (info.at <= cutoff || info.at > now) waveRecent.delete(id);
+  }
+  try {
+    const saved = JSON.parse(localStorage.getItem(waveRecentKey) || '[]');
+    for (const { id, key, at } of saved) {
+      if (typeof id !== 'string' || typeof key !== 'string' || !Number.isFinite(at)
+        || at <= cutoff || at > now) continue;
+      if (at > (waveRecent.get(id)?.at ?? -Infinity)) waveRecent.set(id, { id, key, at });
+    }
+  } catch {
+    // При недоступном хранилище ограничение продолжает работать в текущем сеансе.
+  }
+  return waveRecent;
+}
+
+function rememberWaveTrack(track) {
+  const now = Date.now();
+  recentWaveTracks(now);
+  const id = String(track.id);
+  waveRecent.set(id, { id, key: waveSongKey(track), at: now });
+  try {
+    localStorage.setItem(waveRecentKey, JSON.stringify([...waveRecent.values()]));
+  } catch {
+    // Ограничение уже сохранено в памяти этого сеанса.
+  }
+}
+
+function eligibleWaveTracks(tracks, queued = []) {
+  const recent = recentWaveTracks();
+  const ids = new Set(recent.keys());
+  const keys = new Set([...recent.values()].map(item => item.key).filter(Boolean));
+  const add = track => {
+    const id = String(track.id);
+    const key = waveSongKey(track);
+    if (ids.has(id) || (key && keys.has(key))) return false;
+    ids.add(id);
+    if (key) keys.add(key);
+    return true;
+  };
+  // Заблокированные ID всё равно могут добавлять ключ альтернативного издания.
+  for (const track of [currentTrack, ...queued].filter(Boolean)) {
+    ids.add(String(track.id));
+    const key = waveSongKey(track);
+    if (key) keys.add(key);
+  }
+  return tracks.filter(add);
+}
+
+function waveQueueQuery(queued = [], attempted = [], initialRandom = false) {
+  const ids = [currentTrack, ...queued].filter(Boolean).map(track => String(track.id));
+  const historyIds = [...recentWaveTracks().values()].sort((a, b) => b.at - a.at).map(item => item.id);
+  const recent = [...new Set([...attempted, ...historyIds])]
+    .filter(id => /^[1-9]\d{0,18}$/.test(id)).slice(0, WAVE_RECENT_API_LIMIT);
+  const query = new URLSearchParams({
+    exclude: ids.join(','),
+    recent: recent.join(','),
+    shuffle: initialRandom || shuffle.getAttribute('aria-pressed') === 'true' ? '1' : '0'
+  });
+  const preferences = wavePreferences();
+  const personalized = query.get('shuffle') !== '1' && preferences.size > 0;
+  if (personalized) {
+    query.set('personalized', '1');
+    const preferred = [...preferences].filter(([, [yes, no]]) => yes > no);
+    preferred.sort((a, b) => (b[1][0] - b[1][1]) - (a[1][0] - a[1][1]));
+    for (const [artist] of preferred.slice(0, 8)) {
+      const parameter = new URLSearchParams({ artist });
+      if (query.toString().length + parameter.toString().length < 7500) query.append('artist', artist);
+    }
+  }
+  return { query, personalized };
+}
+
 let waveHistory = new Map();
 let waveDislikes = new Map();
 try {
@@ -461,19 +550,7 @@ async function fillQueue() {
   const queuedAtRequest = upcoming.length;
   let consumedDuringRequest = false;
   const controller = new AbortController();
-  const ids = [currentTrack.id, ...upcoming.map(entry => entry.track.id)];
-  const query = new URLSearchParams({
-    exclude: ids.join(','),
-    shuffle: shuffle.getAttribute('aria-pressed') === 'true' ? '1' : '0'
-  });
-  const preferences = wavePreferences();
-  const personalized = query.get('shuffle') !== '1' && preferences.size > 0;
-  if (personalized) {
-    query.set('personalized', '1');
-    const preferred = [...preferences].filter(([, [yes, no]]) => yes > no);
-    preferred.sort((a, b) => (b[1][0] - b[1][1]) - (a[1][0] - a[1][1]));
-    for (const [artist] of preferred.slice(0, 8)) query.append('artist', artist);
-  }
+  const { query, personalized } = waveQueueQuery(upcoming.map(entry => entry.track));
   const timer = setTimeout(() => controller.abort(), 10000);
   const job = fetch('/api/wave/queue?' + query, { signal: controller.signal })
     .then(async response => {
@@ -483,7 +560,8 @@ async function fillQueue() {
       consumedDuringRequest = upcoming.length < queuedAtRequest;
       const availableSlots = WAVE_PREFETCH_LIMIT - upcoming.length;
       const ordered = personalized ? rankWaveTracks(tracks, wavePreferences()) : tracks;
-      for (const track of ordered.slice(0, availableSlots)) upcoming.push({ track });
+      const candidates = eligibleWaveTracks(ordered, upcoming.map(entry => entry.track));
+      for (const track of candidates.slice(0, availableSlots)) upcoming.push({ track });
       startDownloads();
     })
     .catch(() => {})
@@ -524,6 +602,33 @@ async function startPlayback() {
 
 let playWhenSelected = false;
 
+function takeWaveQueueEntry() {
+  while (upcoming.length) {
+    const entry = upcoming.shift();
+    if (eligibleWaveTracks([entry.track]).length) return entry;
+    entry.controller?.abort();
+    entry.cancelCover?.();
+  }
+  return null;
+}
+
+async function fetchFreshWaveTrack(signal) {
+  const attempted = [];
+  // Ищем несколько страниц, если разные ID относятся к одной и той же песне.
+  for (let page = 0; page < 4; page++) {
+    const { query, personalized } = waveQueueQuery([], attempted, !currentTrack);
+    const response = await fetch('/api/wave/queue?' + query, { signal, cache: 'no-store' });
+    if (!response.ok) throw new Error('Каталог недоступен. Попробуй ещё раз.');
+    const tracks = await response.json();
+    if (!tracks.length) break;
+    const ordered = personalized ? rankWaveTracks(tracks, wavePreferences()) : tracks;
+    const [track] = eligibleWaveTracks(ordered);
+    if (track) return track;
+    attempted.push(...tracks.map(track => String(track.id)));
+  }
+  throw new Error('Не нашёл треков без повтора за последний час. Попробуй позже или выбери песню вручную.');
+}
+
 async function nextTrack(startPlaying) {
   if (loading) return;
   loading = true;
@@ -533,24 +638,13 @@ async function nextTrack(startPlaying) {
   audio.pause();
   showPlayback(false, 'Выбираю трек…');
 
-  const query = new URLSearchParams({
-    after: currentTrack?.id || 0,
-    shuffle: shuffle.getAttribute('aria-pressed') === 'true' ? '1' : '0'
-  });
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15000);
   try {
     if (!upcoming.length && listing) await listing.job;
-    const entry = upcoming.shift();
-    let track = entry?.track;
-    if (!track) {
-      const response = await fetch('/api/wave/next?' + query, {
-        signal: controller.signal, cache: 'no-store'
-      });
-      if (!response.ok) throw new Error(response.status === 404
-        ? 'Нет доступных треков или каталог недоступен.' : 'Каталог недоступен. Попробуй ещё раз.');
-      track = await response.json();
-    }
+    const entry = takeWaveQueueEntry();
+    const track = entry?.track ?? await fetchFreshWaveTrack(controller.signal);
+    rememberWaveTrack(track);
     // Готовый файл можно запустить прямо в обработчике нажатия.
     // Если файл ещё грузится, обычное воспроизведение использует общий кеш сервера.
     const blob = entry?.blob;
@@ -579,6 +673,7 @@ function useTrack(track, blob, startPlaying, rememberPrevious = true) {
   audio.src = playingUrl || track.src;
   if (previousUrl) URL.revokeObjectURL(previousUrl);
   currentTrack = track;
+  waveCurrentStarted = false;
   updateReactionButtons();
   for (const result of document.querySelectorAll('#search-matches [data-track-id], #favorite-tracks [data-track-id]')) {
     if (result.dataset.trackId === String(track.id)) result.setAttribute('aria-current', 'true');
@@ -1138,6 +1233,10 @@ play.addEventListener('click', () => {
 });
 audio.addEventListener('playing', () => {
   if (currentTrack) {
+    if (!waveCurrentStarted) {
+      rememberWaveTrack(currentTrack);
+      waveCurrentStarted = true;
+    }
     try {
       localStorage.setItem(lastTrackKey, JSON.stringify(currentTrack));
     } catch {
@@ -1236,9 +1335,10 @@ function applyWaveReset(revision) {
   reactions.clear();
   waveHistory.clear();
   waveDislikes.clear();
+  waveRecent.clear();
   startingArtists = null;
   try {
-    for (const key of [reactionKey, waveTasteKey, waveSetupKey, lastTrackKey, 'loadF.lastTrack']) {
+    for (const key of [reactionKey, waveTasteKey, waveRecentKey, waveSetupKey, lastTrackKey, 'loadF.lastTrack']) {
       localStorage.removeItem(key);
     }
     saveReactions();

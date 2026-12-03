@@ -1,3 +1,4 @@
+import hashlib
 import os
 import re
 import sqlite3
@@ -16,7 +17,8 @@ CREATE TABLE IF NOT EXISTS tracks(
     msg_id    INTEGER,          
     title     TEXT,
     performer TEXT,
-    source    TEXT
+    source    TEXT,
+    cover     INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS miniapp_users(
     telegram_id INTEGER PRIMARY KEY,
@@ -49,6 +51,14 @@ CREATE TABLE IF NOT EXISTS audio_thumbnails(
     audio_file_id TEXT PRIMARY KEY,
     thumbnail_id TEXT
 );
+CREATE TABLE IF NOT EXISTS seed_cover_assets(
+    sha256 TEXT PRIMARY KEY,
+    jpeg BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS seed_track_covers(
+    audio_file_id TEXT PRIMARY KEY,
+    sha256 TEXT NOT NULL REFERENCES seed_cover_assets(sha256)
+);
 CREATE TABLE IF NOT EXISTS inline_candidates(
     uid TEXT PRIMARY KEY,
     title TEXT NOT NULL,
@@ -57,6 +67,15 @@ CREATE TABLE IF NOT EXISTS inline_candidates(
     source TEXT NOT NULL
 );
 """)
+
+if not any(row[1] == "cover" for row in con.execute("PRAGMA table_info(tracks)")):
+    with con:
+        try:
+            con.execute("ALTER TABLE tracks ADD COLUMN cover INTEGER NOT NULL DEFAULT 0")
+        except sqlite3.OperationalError as error:
+            # При одновременном запуске другой процесс мог уже добавить колонку.
+            if "duplicate column name" not in str(error).lower():
+                raise
 
 TLD = r"(?:net|ru|com|org|me|su|ua|fm|cc|info|biz)"
 JUNK = [
@@ -86,6 +105,24 @@ def remember_thumbnail(file_id, audio):
     """NULL means the Telegram message was inspected and had no thumbnail."""
     thumbnail_id = audio.thumbnail.file_id if audio.thumbnail else None
     con.execute("INSERT OR REPLACE INTO audio_thumbnails VALUES (?, ?)", (file_id, thumbnail_id))
+
+
+def remember_seed_cover(file_id, jpeg, state):
+    """Сохраняет обложку рядом с записью о треке в одной транзакции."""
+    con.execute("UPDATE tracks SET cover=? WHERE file_id=?", (state, file_id))
+    if jpeg:
+        digest = hashlib.sha256(jpeg).hexdigest()
+        con.execute("INSERT OR IGNORE INTO seed_cover_assets VALUES (?, ?)", (digest, jpeg))
+        con.execute("INSERT OR REPLACE INTO seed_track_covers VALUES (?, ?)", (file_id, digest))
+
+
+def seed_cover(track_id):
+    return con.execute("""
+        SELECT a.jpeg FROM tracks t
+        JOIN seed_track_covers c ON c.audio_file_id = t.file_id
+        JOIN seed_cover_assets a ON a.sha256 = c.sha256
+        WHERE t.id = ?
+    """, (track_id,)).fetchone()
 
 
 def add(uid, file_id, msg_id, title, performer, source="telegram_channel"):
