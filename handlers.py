@@ -4,6 +4,7 @@ from aiogram import Router , F
 from aiogram.filters import Command, CommandStart
 import asyncio
 from collections import OrderedDict
+from pathlib import PurePath
 from time import monotonic, time
 from concurrent.futures import ThreadPoolExecutor
 from aiogram.exceptions import TelegramBadRequest
@@ -11,6 +12,7 @@ from aiogram.enums import ChatAction
 import logging
 import downloader
 import tracks_db as db
+from add_covers import HAS, find_cover
 from config import ADMIN_ID, AUDIO_BASE_URL, CHANNEL_ID
 from media_access import INLINE_TTL, invalid_audio, sign_access
 from email.mime import text
@@ -271,12 +273,64 @@ async def inline_search(q: InlineQuery):
     await answer_results(q, rows[:50 - len(external)], external)
 
 
-@router.channel_post(F.audio, F.chat.id == CHANNEL_ID)
+channel_cover_slots = asyncio.Semaphore(2)
+channel_covers_in_progress = set()
+
+
+def is_catalog_channel(message: Message):
+    channel = str(CHANNEL_ID or "").strip()
+    if channel.lstrip("-").isdigit():
+        return message.chat.id == int(channel)
+    return bool(message.chat.username
+                and channel.casefold() == "@" + message.chat.username.casefold())
+
+
+def channel_track_needs_cover(track_id, file_id):
+    return db.con.execute("""
+        SELECT 1 FROM tracks t
+        LEFT JOIN audio_thumbnails a ON a.audio_file_id = t.file_id
+        LEFT JOIN seed_track_covers c ON c.audio_file_id = t.file_id
+        WHERE t.id = ? AND t.file_id = ? AND a.thumbnail_id IS NULL AND c.sha256 IS NULL
+    """, (track_id, file_id)).fetchone() is not None
+
+
+async def sync_channel_cover(track_id, file_id, title, performer):
+    key = (track_id, file_id)
+    if key in channel_covers_in_progress or not channel_track_needs_cover(*key):
+        return
+    channel_covers_in_progress.add(key)
+    try:
+        async with channel_cover_slots:
+            found = await asyncio.wait_for(find_cover(title, performer, strict=True), timeout=12)
+        if not found or not found[0].startswith(b"\xff\xd8\xff"):
+            log.info("Для трека %s обложка не найдена", track_id)
+            return
+        with db.con:
+            if channel_track_needs_cover(*key):
+                db.remember_seed_cover(file_id, found[0], HAS)
+                log.info("Обложка трека %s добавлена в каталог", track_id)
+    except asyncio.TimeoutError:
+        log.warning("Истекло время поиска обложки для трека %s", track_id)
+    except Exception:
+        log.exception("Не удалось синхронизировать обложку трека %s", track_id)
+    finally:
+        channel_covers_in_progress.discard(key)
+
+
+@router.channel_post(F.audio, is_catalog_channel)
 async def new_channel_track(m: Message):
     a = m.audio
+    title = (a.title or "").strip() or PurePath(a.file_name or "").stem
+    catalog_title = title or f"Трек {m.message_id}"
     with db.con:
-        db.remember_thumbnail(a.file_id, a)
-        db.add(a.file_unique_id, a.file_id, m.message_id, a.title, a.performer)
+        added = db.add(a.file_unique_id, a.file_id, m.message_id, catalog_title, a.performer)
+        track = db.find(a.file_unique_id, catalog_title, a.performer)
+        if track and track[1] == a.file_id and (added or a.thumbnail):
+            db.remember_thumbnail(a.file_id, a)
+    if added:
+        log.info("Аудио из поста %s добавлено в каталог", m.message_id)
+    if title and track and track[1] == a.file_id and not a.thumbnail:
+        await sync_channel_cover(track[0], a.file_id, title, a.performer)
     
 @router.message(F.text & ~F.text.startswith('/'))
 async def handle_message_search(m: Message):

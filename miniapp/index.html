@@ -361,5 +361,27 @@
     </div>
   </dialog>
 <script src="script.js?v=fx-1"></script>
+<dialog id="update-v11" aria-labelledby="update-v11-title" style="width:min(420px,calc(100% - 32px));box-sizing:border-box;margin:auto;padding:28px;border:1px solid var(--rule);border-radius:28px;background:var(--bg);color:var(--text);font-family:inherit;max-height:85vh;overflow:auto;">
+  <style>#update-v11::backdrop { background: var(--veil); }</style>
+  <div aria-hidden="true" style="font-size:42px;text-align:center;margin-bottom:12px;">🎄</div>
+  <h2 id="update-v11-title" style="font-size:28px;text-align:center;margin:0 0 12px;">update v1.1</h2>
+  <p style="text-align:center;color:var(--ink-secondary);margin:0 0 24px;">Что нового в loadF?</p>
+  <p style="line-height:1.5;margin:0 0 16px;">🎄 Добавилось новогоднее оформление.</p>
+  <p style="line-height:1.5;margin:0 0 24px;">✨ В настройках появились новые анимации и цвета.</p>
+  <form method="dialog">
+    <button autofocus style="width:100%;padding:14px;border:0;border-radius:16px;background:var(--text);color:var(--bg);font:inherit;font-weight:700;cursor:pointer;">Понятно</button>
+  </form>
+</dialog>
+<script>
+(() => {
+  const dialog = document.getElementById('update-v11');
+  const userId = window.Telegram?.WebApp?.initDataUnsafe?.user?.id ?? 'guest';
+  const key = 'loadF.update.v1.1.seen.' + userId;
+  try { if (localStorage.getItem(key) === '1') return; } catch {}
+  dialog.showModal();
+  try { localStorage.setItem(key, '1'); } catch {}
+})();
+</script>
+
 </body>
 </html>

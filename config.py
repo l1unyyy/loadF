@@ -3,7 +3,8 @@ from dotenv import load_dotenv
 load_dotenv()
 BOT_USERNAME = os.getenv("BOT_USERNAME")
 TG_TOKEN = os.getenv("TG_TOKEN")
-CHANNEL_ID = os.getenv("CHANNEL_ID")
+_channel = os.getenv("CHANNEL_ID", "").strip()
+CHANNEL_ID = int(_channel) if _channel.lstrip("-").isdigit() else _channel or None
 ADMIN_ID = int(os.getenv("ADMIN_ID"))
 TG_TOKEN_LOG = os.getenv("TG_TOKEN_LOG")
 

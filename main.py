@@ -27,7 +27,7 @@ async def main():
     dp.shutdown.register(shutdown)
     setup(logging.getLogger("handlers"))
     async with bot, serve_audio(bot):
-        await bot.delete_webhook(drop_pending_updates=True)
+        await bot.delete_webhook(drop_pending_updates=False)
         await dp.start_polling(bot, close_bot_session=False)
 
     
