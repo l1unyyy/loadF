@@ -7,10 +7,43 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400..900&amp;display=swap">
-<link rel="stylesheet" href="style.css?v=26cfd12632">
+<link rel="stylesheet" href="style.css?v=ny-2026-3">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
+    <!-- Новогоднее оформление -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <defs>
+      <pattern id="cane-stripes" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+        <rect width="10" height="10" fill="#f4f1f2"/>
+        <rect width="5" height="10" fill="#e8384f"/>
+      </pattern>
+      <symbol id="cane" viewBox="0 0 40 64">
+        <path d="M12 62V22a10 10 0 0 1 10-10h2a8 8 0 0 1 8 8v3" fill="none" stroke="#a8182c" stroke-width="10.5" stroke-linecap="round"/>
+        <path d="M12 62V22a10 10 0 0 1 10-10h2a8 8 0 0 1 8 8v3" fill="none" stroke="url(#cane-stripes)" stroke-width="9" stroke-linecap="round"/>
+        <path d="M9.6 58V22.5a12.4 12.4 0 0 1 12.4-12.4" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1.6" stroke-linecap="round"/>
+      </symbol>
+    </defs>
+  </svg>
+
+  <div class="snow" aria-hidden="true">
+    <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+  </div>
+
+  <div class="garland" aria-hidden="true">
+    <svg class="garland__wire" viewBox="0 0 480 34" preserveAspectRatio="none">
+      <path d="M-4 3 Q 30 22 60 5 T 120 5 T 180 5 T 240 5 T 300 5 T 360 5 T 420 5 T 484 5" fill="none" stroke="currentColor" stroke-width="1.2"/>
+    </svg>
+    <span style="--x:7%;--y:12px;--d:0s"></span>
+    <span style="--x:19%;--y:20px;--d:-.6s"></span>
+    <span style="--x:31%;--y:11px;--d:-1.2s"></span>
+    <span style="--x:43%;--y:20px;--d:-1.8s"></span>
+    <span style="--x:55%;--y:11px;--d:-.3s"></span>
+    <span style="--x:67%;--y:20px;--d:-1.5s"></span>
+    <span style="--x:79%;--y:11px;--d:-.9s"></span>
+    <span style="--x:91%;--y:20px;--d:-2.1s"></span>
+  </div>
+
   <div class="app">
 
     <header class="topbar">
@@ -179,6 +212,8 @@
     </main>
 
     <nav class="tabbar" aria-label="Разделы приложения">
+      <span class="tabbar__cane tabbar__cane--l" aria-hidden="true"><svg class="cane"><use href="#cane"/></svg></span>
+      <span class="tabbar__cane tabbar__cane--r" aria-hidden="true"><svg class="cane"><use href="#cane"/></svg></span>
       <button class="tab" data-screen="favorites">
         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.600-7 10-7 10z"/></svg>
         <span>Избранное</span>
@@ -262,6 +297,27 @@
           <option value="sunset">Закат</option>
           <option value="ocean">Океан</option>
           <option value="mint">Мята</option>
+          <option value="neon">Неон</option>
+          <option value="lava">Лава</option>
+          <option value="forest">Лес</option>
+          <option value="candy">Карамель</option>
+          <option value="midnight">Полночь</option>
+          <option value="peach">Персик</option>
+          <option value="aurora">Полярное сияние</option>
+          <option value="sand">Песок</option>
+          <option value="berry">Ягода</option>
+          <option value="ice">Лёд</option>
+          <option value="daylight">Дневной свет</option>
+        </select>
+      </div>
+      <div class="scene-setting">
+        <label class="theme-label" for="scene-motion">Анимация</label>
+        <select id="scene-motion">
+          <option value="waves" selected>Волны</option>
+          <option value="ring">Круговой спектр</option>
+          <option value="rays">Радиальные лучи</option>
+          <option value="particles">Частицы</option>
+          <option value="geo">Геометрия</option>
         </select>
       </div>
     </div>
@@ -304,6 +360,6 @@
       <p class="about__thanks">Спасибо, что вы здесь 💜</p>
     </div>
   </dialog>
-<script src="script.js?v=wave-hour-1"></script>
+<script src="script.js?v=fx-1"></script>
 </body>
 </html>

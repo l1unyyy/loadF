@@ -188,6 +188,137 @@ sceneVariant.addEventListener('change', () => {
   }
 });
 
+
+// ===== Анимации карточки (цвета берутся из выбранной темы) =====
+const fxSelect = document.getElementById('scene-motion');
+const fxStorageKey = 'moya-volna.scene-motion';
+const fxCanvas = document.createElement('canvas');
+fxCanvas.className = 'scene__fx';
+scene.querySelector('.scene__veil').append(fxCanvas);
+const fx = fxCanvas.getContext('2d');
+let fxW = 0, fxH = 0, fxT = 0, fxSpeed = .55, fxLast = 0, fxFrame = 0, fxRaf = 0, fxDirty = true, fxRGB = [];
+const fxR = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+
+function fxColors() {
+  const s = getComputedStyle(scene);
+  fxRGB = [1, 2, 3, 4, 5].map(i => {
+    const h = s.getPropertyValue('--spot-' + i).trim();
+    return [1, 3, 5].map(k => parseInt(h.slice(k, k + 2), 16) || 255);
+  });
+}
+// Цвет палитры: p — позиция 0..5 (плавный переход между цветами), a — прозрачность.
+function fxM(p, a = 1) {
+  p = ((p % 5) + 5) % 5;
+  const k = Math.floor(p), f = p - k, c1 = fxRGB[k], c2 = fxRGB[(k + 1) % 5];
+  return `rgba(${[0, 1, 2].map(j => Math.round(c1[j] + (c2[j] - c1[j]) * f)).join(',')},${a})`;
+}
+function fxResize() {
+  const d = scene.classList.contains('is-economical') ? 1 : Math.min(devicePixelRatio || 1, 2);
+  fxW = scene.clientWidth; fxH = scene.clientHeight;
+  fxCanvas.width = fxW * d; fxCanvas.height = fxH * d;
+  fx.setTransform(d, 0, 0, d, 0, 0);
+  fxDirty = true;
+}
+new ResizeObserver(fxResize).observe(scene);
+
+const fxModes = {
+  // Круговой спектр
+  ring(t) {
+    const cx = fxW / 2, cy = fxH * .5, r = Math.min(fxW, fxH) * .2, n = 72;
+    fx.lineCap = 'round'; fx.lineWidth = 3; fx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < n; i++) {
+      const a = i / n * 6.2832 + t * .15;
+      const v = .5 + .5 * Math.sin(t * 2.2 + i * .5) * Math.sin(t * 1.1 + i * .19);
+      const l = fxH * (.04 + .2 * v);
+      fx.strokeStyle = fxM(i / n * 5, .9);
+      fx.beginPath();
+      fx.moveTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+      fx.lineTo(cx + Math.cos(a) * (r + l), cy + Math.sin(a) * (r + l));
+      fx.stroke();
+    }
+  },
+  // Радиальные лучи
+  rays(t) {
+    const cx = fxW / 2, cy = fxH * .5, n = 44, r0 = fxH * .07;
+    fx.globalCompositeOperation = 'lighter'; fx.lineCap = 'round';
+    for (let i = 0; i < n; i++) {
+      const a = i / n * 6.2832 - t * .2;
+      const v = .5 + .5 * Math.sin(t * 1.7 + i * 1.3) * Math.cos(t * .9 + i * .41);
+      const r1 = r0 + fxH * (.08 + .4 * v);
+      fx.strokeStyle = fxM(i / n * 5 + t * .2, .35 + .5 * v);
+      fx.lineWidth = 2 + 2 * v;
+      fx.beginPath();
+      fx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+      fx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+      fx.stroke();
+    }
+    const gr = fx.createRadialGradient(cx, cy, 0, cx, cy, r0 * 2.4);
+    gr.addColorStop(0, fxM(1, .7)); gr.addColorStop(1, fxM(1, 0));
+    fx.fillStyle = gr; fx.fillRect(0, 0, fxW, fxH);
+  },
+  // Частицы
+  particles(t) {
+    const n = scene.classList.contains('is-economical') ? 36 : 64;
+    fx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < n; i++) {
+      const x = fxR(i) * fxW + Math.sin(t * .4 + i) * 14;
+      const y = fxH + 10 - ((fxR(i + 9) * fxH + t * (8 + fxR(i + 3) * 22)) % (fxH + 20));
+      const r = 1 + fxR(i + 5) * 3, a = .35 + .5 * fxR(i + 1) * (.6 + .4 * Math.sin(t * 2 + i));
+      fx.fillStyle = fxM(fxR(i + 7) * 5, a * .25); fx.beginPath(); fx.arc(x, y, r * 3, 0, 6.2832); fx.fill();
+      fx.fillStyle = fxM(fxR(i + 7) * 5, a); fx.beginPath(); fx.arc(x, y, r, 0, 6.2832); fx.fill();
+    }
+  },
+  // Геометрия: вложенные вращающиеся многоугольники
+  geo(t) {
+    const cx = fxW / 2, cy = fxH * .5, sides = [3, 4, 6, 5, 8, 3], u = Math.min(fxW, fxH);
+    fx.globalCompositeOperation = 'lighter'; fx.lineWidth = 1.6; fx.lineJoin = 'round';
+    sides.forEach((n, k) => {
+      const R = u * (.07 + .06 * k) * (1 + .08 * Math.sin(t * 1.4 + k));
+      const rot = t * (.25 + .08 * k) * (k % 2 ? -1 : 1);
+      fx.beginPath();
+      for (let i = 0; i <= n; i++) {
+        const a = rot + i / n * 6.2832;
+        i ? fx.lineTo(cx + Math.cos(a) * R, cy + Math.sin(a) * R) : fx.moveTo(cx + Math.cos(a) * R, cy + Math.sin(a) * R);
+      }
+      fx.fillStyle = fxM(k * .9, .06); fx.fill();
+      fx.strokeStyle = fxM(k * .9 + t * .1, .9); fx.stroke();
+    });
+  },
+};
+
+function fxTick(now) {
+  fxRaf = requestAnimationFrame(fxTick);
+  if (document.hidden || !fxW || !fxH) { fxLast = 0; return; }
+  let dt = fxLast ? Math.min((now - fxLast) / 1000, .1) : 0;
+  fxLast = now;
+  if (reducedMotion.matches) { if (!fxDirty) return; dt = 0; }
+  fxSpeed += ((play.classList.contains('is-playing') ? 1.7 : .55) - fxSpeed) * Math.min(1, dt * 3);
+  fxT += dt * fxSpeed; fxDirty = false;
+  if (!fxRGB.length || ++fxFrame % 45 === 0) fxColors();
+  fx.globalCompositeOperation = 'source-over'; fx.globalAlpha = 1;
+  fx.fillStyle = '#0b0b10'; fx.fillRect(0, 0, fxW, fxH);
+  fxModes[scene.dataset.motion]?.(fxT);
+  fx.globalCompositeOperation = 'source-over';
+}
+
+function setSceneAnimation(value) {
+  if (value !== 'waves' && !fxModes[value]) value = 'waves';
+  scene.dataset.motion = value;
+  fxSelect.value = value;
+  cancelAnimationFrame(fxRaf);
+  fxColors(); fxDirty = true; fxLast = 0;
+  if (value !== 'waves') fxRaf = requestAnimationFrame(fxTick);
+}
+
+try { setSceneAnimation(localStorage.getItem(fxStorageKey) || 'waves'); } catch { setSceneAnimation('waves'); }
+
+fxSelect.addEventListener('change', () => {
+  setSceneAnimation(fxSelect.value);
+  haptic('selectionChanged');
+  try { localStorage.setItem(fxStorageKey, fxSelect.value); } catch { /* до закрытия страницы */ }
+});
+sceneVariant.addEventListener('change', () => { fxColors(); fxDirty = true; });
+
 scenePlay.addEventListener('click', () => play.click());
 
 function setSceneMotion(playing) {

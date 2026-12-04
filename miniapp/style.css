@@ -8,7 +8,7 @@
   --ink-quiet: color-mix(in srgb, var(--text) 58%, var(--bg));
   --rule: color-mix(in srgb, var(--text) 12%, var(--bg));
   --glass: color-mix(in srgb, var(--surface-raised) 90%, transparent);
-  --signal: #d9ff3f;
+  --signal: #5d9e81;
   --signal-ink: #151904;
   --on-light: #141416;
   --paper: #faf9fc;
@@ -158,6 +158,93 @@ body {
   --spot-3: #6fb8ff;
   --spot-4: #ffe27a;
   --spot-5: #65d997;
+}
+.scene[data-variant="neon"] {
+  --spot-1: #ff4fd8;
+  --spot-2: #7a5cff;
+  --spot-3: #00e5ff;
+  --spot-4: #b16bff;
+  --spot-5: #ff6ec7;
+}
+
+.scene[data-variant="lava"] {
+  --spot-1: #ff512f;
+  --spot-2: #dd2476;
+  --spot-3: #ff9a00;
+  --spot-4: #ff2e63;
+  --spot-5: #ffb347;
+}
+
+.scene[data-variant="forest"] {
+  --spot-1: #2ecc71;
+  --spot-2: #a3e635;
+  --spot-3: #14b8a6;
+  --spot-4: #84cc16;
+  --spot-5: #22d3ee;
+}
+
+.scene[data-variant="candy"] {
+  --spot-1: #ff9ecb;
+  --spot-2: #a0e7ff;
+  --spot-3: #c9a7ff;
+  --spot-4: #ffe08a;
+  --spot-5: #b5f5d0;
+}
+
+.scene[data-variant="midnight"] {
+  --spot-1: #4c6fff;
+  --spot-2: #8b5cf6;
+  --spot-3: #22d3ee;
+  --spot-4: #6366f1;
+  --spot-5: #a78bfa;
+}
+
+.scene[data-variant="peach"] {
+  --spot-1: #ffb199;
+  --spot-2: #ff8fab;
+  --spot-3: #ffd59e;
+  --spot-4: #ffc4d6;
+  --spot-5: #f8a5c2;
+}
+
+.scene[data-variant="aurora"] {
+  --spot-1: #00f5d4;
+  --spot-2: #7b2ff7;
+  --spot-3: #00bbf9;
+  --spot-4: #9b5de5;
+  --spot-5: #f15bb5;
+}
+
+.scene[data-variant="sand"] {
+  --spot-1: #e8c39e;
+  --spot-2: #d4a373;
+  --spot-3: #f4d58d;
+  --spot-4: #cdb4db;
+  --spot-5: #ffd6a5;
+}
+
+.scene[data-variant="berry"] {
+  --spot-1: #e63980;
+  --spot-2: #b5179e;
+  --spot-3: #f72585;
+  --spot-4: #7209b7;
+  --spot-5: #ff5d8f;
+}
+
+.scene[data-variant="ice"] {
+  --spot-1: #a0e9ff;
+  --spot-2: #7ec8e3;
+  --spot-3: #c7f0ff;
+  --spot-4: #89cff0;
+  --spot-5: #b8e0ff;
+}
+
+.scene[data-variant="daylight"] {
+  --spot-1: #ffe27a;
+  --spot-2: #8fd3ff;
+  --spot-3: #ffb36b;
+  --spot-4: #fff2b0;
+  --spot-5: #a8e6cf;
 }
 
 .scene::after {
@@ -1345,3 +1432,144 @@ button:focus:not(:focus-visible) { outline: none; }
 }
 
 .profile__legal a:hover { text-decoration: underline; }
+
+
+/* ============ Новогоднее оформление ============ */
+:root {
+  --lights: #ffd56a;
+  --lights-glow: rgb(255 200 80 / 70%);
+  --wire: #5a5a66;
+}
+:root[data-scheme="light"] { --wire: #a9a6b3; --lights-glow: rgb(255 170 40 / 55%); }
+
+.garland {
+  position: fixed;
+  z-index: 20;
+  inset: 0 0 auto;
+  height: 34px;
+  width: min(100%, 440px);
+  margin-inline: auto;
+  color: var(--wire);
+  pointer-events: none;
+}
+.garland__wire { position: absolute; inset: 0; width: 100%; height: 100%; }
+.garland > span {
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  width: 7px;
+  height: 10px;
+  margin-left: -3.5px;
+  border-radius: 50% 50% 55% 55%;
+  background: radial-gradient(circle at 40% 30%, #fff6d0, var(--lights) 55%, #e0a63a);
+  box-shadow: 0 0 8px 2px var(--lights-glow), 0 0 20px 5px rgb(255 200 80 / 30%);
+  animation: bulb 2.6s ease-in-out var(--d) infinite;
+}
+.garland > span::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -4px;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 1px;
+  background: var(--wire);
+}
+@keyframes bulb {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .6; box-shadow: 0 0 4px 0 var(--lights-glow); }
+}
+
+/* Место под гирлянду */
+.topbar { padding-top: calc(var(--space-3) + 14px); }
+
+/* Снег */
+.snow {
+  position: fixed;
+  z-index: 19;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.snow i {
+  position: absolute;
+  top: -10px;
+  left: calc(var(--n) * 8.3% + 2%);
+  width: var(--s);
+  height: var(--s);
+  border-radius: 50%;
+  background: #fff;
+  opacity: .55;
+  animation: snowfall var(--t) linear var(--w) infinite;
+}
+.snow i:nth-child(1)  { --n: 0;  --s: 3px; --t: 14s; --w: -2s; }
+.snow i:nth-child(2)  { --n: 1;  --s: 2px; --t: 18s; --w: -9s; }
+.snow i:nth-child(3)  { --n: 2;  --s: 4px; --t: 16s; --w: -5s; }
+.snow i:nth-child(4)  { --n: 3;  --s: 2px; --t: 20s; --w: -13s; }
+.snow i:nth-child(5)  { --n: 4;  --s: 3px; --t: 15s; --w: -7s; }
+.snow i:nth-child(6)  { --n: 5;  --s: 2px; --t: 19s; --w: -1s; }
+.snow i:nth-child(7)  { --n: 6;  --s: 4px; --t: 17s; --w: -11s; }
+.snow i:nth-child(8)  { --n: 7;  --s: 2px; --t: 21s; --w: -4s; }
+.snow i:nth-child(9)  { --n: 8;  --s: 3px; --t: 14s; --w: -10s; }
+.snow i:nth-child(10) { --n: 9;  --s: 2px; --t: 18s; --w: -15s; }
+.snow i:nth-child(11) { --n: 10; --s: 3px; --t: 16s; --w: -6s; }
+.snow i:nth-child(12) { --n: 11; --s: 2px; --t: 20s; --w: -12s; }
+:root[data-scheme="light"] .snow i { background: #b9c6e6; opacity: .8; }
+@keyframes snowfall {
+  from { transform: translate(0, 0); }
+  50%  { transform: translate(14px, 50vh); }
+  to   { transform: translate(-6px, 105vh); }
+}
+
+/* Карамельные тросточки */
+.cane { display: block; width: 100%; height: 100%; pointer-events: none; }
+
+/* Тонкая «леденцовая» полоска над таббаром и у активной вкладки */
+.tabbar::before {
+  content: "";
+  position: absolute;
+  inset: -5px 64px auto;
+  height: 3px;
+  border-radius: 3px;
+  background: repeating-linear-gradient(-45deg, #e8384f 0 6px, #f4f1f2 6px 12px);
+  opacity: .55;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .garland > span, .snow i { animation: none; }
+  .snow { display: none; }
+}
+
+/* Тросточки стоят на таббаре на снежных холмиках */
+.main { padding-bottom: calc(var(--space-4) + 14px); }
+.tabbar__cane {
+  position: absolute;
+  z-index: 2;
+  bottom: calc(100% - 3px);
+  width: 24px;
+  height: 38px;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 4px rgb(0 0 0 / 35%));
+}
+.tabbar__cane::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -2px;
+  width: 26px;
+  height: 7px;
+  margin-left: -13px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at 50% 30%, #fff, #dfe6f4 70%);
+  box-shadow: 0 0 6px rgb(255 255 255 / 35%);
+  z-index: -1;
+}
+.tabbar__cane .cane { position: relative; z-index: 1; }
+.tabbar__cane--l { left: 18px; transform: rotate(-6deg); }
+.tabbar__cane--r { right: 18px; transform: scaleX(-1) rotate(-6deg); }
+
+/* Анимации карточки на canvas */
+.scene__fx { position: absolute; inset: 0; width: 100%; height: 100%; display: none; pointer-events: none; }
+.scene[data-motion]:not([data-motion="waves"]) .scene__fx { display: block; }
+.scene[data-motion]:not([data-motion="waves"]) .scene__spot { display: none; }
