@@ -4,7 +4,7 @@ from aiogram import Router , F
 from aiogram.filters import Command, CommandStart
 import asyncio
 from collections import OrderedDict
-from pathlib import PurePath
+from pathlib import Path, PurePath
 from time import monotonic, time
 from concurrent.futures import ThreadPoolExecutor
 from aiogram.exceptions import TelegramBadRequest
@@ -12,7 +12,7 @@ from aiogram.enums import ChatAction
 import logging
 import downloader
 import tracks_db as db
-from add_covers import HAS, find_cover
+from add_covers import DEFAULT_COVER, HAS, LOCAL, find_cover
 from config import ADMIN_ID, AUDIO_BASE_URL, CHANNEL_ID
 from media_access import INLINE_TTL, invalid_audio, sign_access
 from email.mime import text
@@ -290,8 +290,9 @@ def channel_track_needs_cover(track_id, file_id):
         SELECT 1 FROM tracks t
         LEFT JOIN audio_thumbnails a ON a.audio_file_id = t.file_id
         LEFT JOIN seed_track_covers c ON c.audio_file_id = t.file_id
-        WHERE t.id = ? AND t.file_id = ? AND a.thumbnail_id IS NULL AND c.sha256 IS NULL
-    """, (track_id, file_id)).fetchone() is not None
+        WHERE t.id = ? AND t.file_id = ? AND a.thumbnail_id IS NULL
+          AND (c.sha256 IS NULL OR t.cover = ?)
+    """, (track_id, file_id, LOCAL)).fetchone() is not None
 
 
 async def sync_channel_cover(track_id, file_id, title, performer):
@@ -301,16 +302,24 @@ async def sync_channel_cover(track_id, file_id, title, performer):
     channel_covers_in_progress.add(key)
     try:
         async with channel_cover_slots:
-            found = await asyncio.wait_for(find_cover(title, performer, strict=True), timeout=12)
-        if not found or not found[0].startswith(b"\xff\xd8\xff"):
-            log.info("Для трека %s обложка не найдена", track_id)
-            return
+            found = await find_cover(title, performer)
+        if found:
+            cover, source = found
+            state = HAS
+        else:
+            try:
+                cover = Path(DEFAULT_COVER).read_bytes()
+            except FileNotFoundError:
+                log.info("Для трека %s обложка не найдена", track_id)
+                return
+            source = "локальная обложка"
+            state = LOCAL
         with db.con:
             if channel_track_needs_cover(*key):
-                db.remember_seed_cover(file_id, found[0], HAS)
-                log.info("Обложка трека %s добавлена в каталог", track_id)
-    except asyncio.TimeoutError:
-        log.warning("Истекло время поиска обложки для трека %s", track_id)
+                if state == LOCAL and db.seed_cover(track_id):
+                    return
+                db.remember_seed_cover(file_id, cover, state)
+                log.info("Обложка трека %s добавлена в каталог: %s", track_id, source)
     except Exception:
         log.exception("Не удалось синхронизировать обложку трека %s", track_id)
     finally:
